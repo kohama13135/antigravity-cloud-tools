@@ -1,6 +1,6 @@
 ---
 name: cloud-token-tools
-description: Fast token-efficient CLI toolkit for ephemeral Linux x86_64 cloud VMs (Cloud Antigravity Ubuntu 24.04 and Gemini Task Debian 12). Use when inspecting repositories, large files, logs, JSON/CSV/SQLite/Excel/Word/PowerPoint/PDF/OpenAPI data, or doing multi-file search and refactoring in a cloud sandbox, to bootstrap lightweight CLIs in seconds and avoid dumping verbose files into context.
+description: Fast token-efficient CLI toolkit for ephemeral Linux x86_64 cloud VMs (Cloud Antigravity Ubuntu 24.04, Gemini Task Debian 12, and Google AI Studio Build). Use when inspecting repositories, large files, logs, JSON/CSV/SQLite/Excel/Word/PowerPoint/PDF/OpenAPI data, or doing multi-file search and refactoring in a cloud sandbox, to bootstrap lightweight CLIs in seconds and avoid dumping verbose files into context.
 ---
 
 # Cloud Token-Efficient CLI Toolkit

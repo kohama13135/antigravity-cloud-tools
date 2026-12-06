@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Antigravity / Cloud Linux fast installer (Ubuntu 24.04 / Debian 12 / Linux x86_64)
+# Universal fast installer for Cloud Antigravity, Gemini Task, and Google AI Studio Build (Linux x86_64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
 #   bash install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>]
@@ -94,8 +94,50 @@ fetch() {
 mkdir -p "$BIN_DIR" "$LIB_DIR"
 export PATH="${BIN_DIR}:${PATH}"
 
+# Fast idempotent skip if requested mode is already installed (unless --force or --only)
+mode_rank() {
+  case "$1" in
+    minimal) echo 1 ;;
+    slim)    echo 2 ;;
+    core)    echo 3 ;;
+    full)    echo 4 ;;
+    *)       echo 0 ;;
+  esac
+}
+
+link_system_bin() {
+  local linked=0
+  if [ "$BIN_DIR" != "/usr/local/bin" ] && [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then
+    local f name target
+    for f in "${BIN_DIR}"/*; do
+      [ -x "$f" ] && [ -f "$f" ] || continue
+      name="$(basename "$f")"
+      target="/usr/local/bin/${name}"
+      # Never clobber an existing non-symlink system binary
+      if [ ! -e "$target" ] || [ -L "$target" ]; then
+        ln -sf "$f" "$target"
+        linked=1
+      fi
+    done
+  fi
+  return $((linked == 0 ? 1 : 0))
+}
+
+if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ "$WITH_SKILL" -eq 0 ] && [ -x "${BIN_DIR}/peek-data" ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
+  PREV_MODE="$(cat "${BIN_DIR}/.installed-mode" 2>/dev/null || true)"
+  if [ "$(mode_rank "$PREV_MODE")" -ge "$(mode_rank "$MODE")" ] && [ "$(mode_rank "$MODE")" -gt 0 ]; then
+    if [ "$PREV_MODE" != "slim" ] || [ "$MODE" = "slim" ]; then
+      LINKED_SYS=0
+      link_system_bin && LINKED_SYS=1 || true
+      echo "antigravity-cloud-tools (${PREV_MODE}) already installed in ${BIN_DIR} (use --force to reinstall)"
+      [ "$LINKED_SYS" -eq 1 ] && echo "PATH: linked into /usr/local/bin (available in all shells)"
+      exit 0
+    fi
+  fi
+fi
+
 # Ensure ~/.local/bin is on PATH for future interactive shells
-for rc in "${HOME}/.bashrc" "${HOME}/.profile"; do
+for rc in "${HOME}/.bashrc" "${HOME}/.profile" "${HOME}/.zshrc"; do
   if [ -f "$rc" ] && ! grep -q 'HOME/.local/bin' "$rc"; then
     # shellcheck disable=SC2016
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
@@ -421,7 +463,22 @@ if [ -x "${BIN_DIR}/ast-grep" ]; then
   ln -sf "ast-grep" "${BIN_DIR}/sg"
 fi
 
+# Record installed tier for idempotent re-runs
+if [ "$ONLY_SET" -eq 0 ]; then
+  printf '%s\n' "$MODE" > "${BIN_DIR}/.installed-mode"
+fi
+
+# Auto-symlink into /usr/local/bin when writable (e.g. root in AI Studio Build / containers)
+# so non-interactive shells find all tools without `export PATH=...`
+LINKED_SYS=0
+link_system_bin && LINKED_SYS=1 || true
+
 LABEL="$MODE"
 [ "$ONLY_SET" -eq 1 ] && LABEL="only:${ONLY_TOOLS:-none}"
 echo "antigravity-cloud-tools (${LABEL}) installed to ${BIN_DIR}"
-find "${BIN_DIR}" -maxdepth 1 -mindepth 1 -printf '%f\n' | sort | tr '\n' ' '; echo
+if [ "$LINKED_SYS" -eq 1 ]; then
+  echo "PATH: linked into /usr/local/bin (no export PATH needed)"
+else
+  echo "PATH: run 'export PATH=\"${BIN_DIR}:\$PATH\"' in non-interactive shells"
+fi
+find "${BIN_DIR}" -maxdepth 1 -mindepth 1 ! -name '.*' -printf '%f\n' | sort | tr '\n' ' '; echo

@@ -1,6 +1,6 @@
 # antigravity-cloud-tools
 
-Token-efficient CLI toolkit designed for ephemeral Linux `x86_64` cloud VMs (**Cloud Antigravity** Ubuntu 24.04 and **Gemini Task** Debian 12).
+Token-efficient CLI toolkit designed for ephemeral Linux `x86_64` cloud VMs (**Cloud Antigravity** Ubuntu 24.04, **Gemini Task** Debian 12, and **Google AI Studio Build**).
 Zero compilation — installs custom Python helpers and prebuilt Linux `x86_64` binaries into `~/.local/bin` in a few seconds (2-3s via prebuilt GitHub Release bundles).
 
 ## Quick Start (GitHub One-Liner)
@@ -59,9 +59,10 @@ Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
   - `pdf-toc`: PDF outline / page count (auto-installs `pymupdf` on first use)
   - `xlsx-peek`: Excel sheet names, headers, and row counts (auto-installs `openpyxl` on first use)
 
-## Custom Skill
+## Custom Skill & Templates
 
-See [skills/cloud-token-tools/SKILL.md](skills/cloud-token-tools/SKILL.md) for the ready-to-use Cloud Antigravity & Gemini Task skill definition, or install it directly with `--with-skill` (Linux) / `-WithSkill` (Windows).
+- **Agent Skill**: See [skills/cloud-token-tools/SKILL.md](skills/cloud-token-tools/SKILL.md) for the ready-to-use Cloud Antigravity & Gemini Task skill definition, or install it directly with `--with-skill` (Linux) / `-WithSkill` (Windows).
+- **Google AI Studio Build**: See [templates/ai-studio-build.md](templates/ai-studio-build.md) for copy-pasteable System Instructions and one-liner bootstrap prompts.
 
 ## Releases & CI
 
