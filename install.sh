@@ -3,34 +3,47 @@ set -euo pipefail
 
 # Antigravity / Cloud Linux fast installer (Ubuntu 24.04 / Debian 12 / Linux x86_64)
 # Usage:
-#   bash install.sh [--minimal | --core | --full] [--no-bundle] [--force]
+#   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
+#   bash install.sh [--minimal | --core | --full] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>]
 #   bash install.sh --only rg,fd,duckdb
 #   bash install.sh --check
 # Optional env vars:
 #   BIN_DIR          Target bin directory (default: $HOME/.local/bin)
+#   SKILL_DIR        Target skill directory for --with-skill (default: $HOME/.agents/skills/cloud-token-tools)
+#   REF              Git branch or tag to fetch when piped (default: main)
 #   CURL_USER_AGENT  Custom User-Agent header for all HTTP requests
 #   GITHUB_TOKEN     Optional token to avoid GitHub API rate limits
 
 REPO="kohama13135/antigravity-cloud-tools"
-BRANCH="main"
+REF="${REF:-main}"
 BUNDLE_TAG="bundles-latest"
 BIN_DIR="${BIN_DIR:-${HOME}/.local/bin}"
 LIB_DIR="${HOME}/.local/lib/ai-kit"
+SKILL_DIR="${SKILL_DIR:-${HOME}/.agents/skills/cloud-token-tools}"
 MODE="core"
 USE_BUNDLE=1
 FORCE=0
 CHECK_ONLY=0
+WITH_SKILL=0
 ONLY_TOOLS=""
 ONLY_SET=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --minimal)   MODE="minimal" ;;
-    --core)      MODE="core" ;;
-    --full)      MODE="full" ;;
-    --no-bundle) USE_BUNDLE=0 ;;
-    --force)     FORCE=1 ;;
-    --check)     CHECK_ONLY=1 ;;
+    --minimal)    MODE="minimal" ;;
+    --core)       MODE="core" ;;
+    --full)       MODE="full" ;;
+    --no-bundle)  USE_BUNDLE=0 ;;
+    --force)      FORCE=1 ;;
+    --check)      CHECK_ONLY=1 ;;
+    --with-skill) WITH_SKILL=1 ;;
+    --ref)
+      shift
+      REF="${1:-main}"
+      ;;
+    --ref=*)
+      REF="${1#*=}"
+      ;;
     --only)
       shift
       ONLY_TOOLS="${1:-}"
@@ -43,7 +56,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --core | --full] [--no-bundle] [--force] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --core | --full] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
   esac
@@ -99,8 +112,9 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
 fi
 
 if [ -z "$SCRIPT_DIR" ]; then
-  fetch "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz" | tar -xz -C "$TMP_DIR"
-  SCRIPT_DIR="${TMP_DIR}/antigravity-cloud-tools-${BRANCH}"
+  mkdir -p "${TMP_DIR}/repo"
+  fetch "https://github.com/${REPO}/archive/${REF}.tar.gz" | tar -xz --strip-components=1 -C "${TMP_DIR}/repo"
+  SCRIPT_DIR="${TMP_DIR}/repo"
 fi
 
 # 1. Install custom Python helpers (bin/*)
@@ -126,6 +140,13 @@ raise SystemExit(main())
 EOF
   chmod +x "${BIN_DIR}/${cmd}"
 done
+
+# 2b. Optionally install cloud-token-tools skill
+if [ "$WITH_SKILL" -eq 1 ] && [ -f "${SCRIPT_DIR}/skills/cloud-token-tools/SKILL.md" ]; then
+  mkdir -p "$SKILL_DIR"
+  cp "${SCRIPT_DIR}/skills/cloud-token-tools/SKILL.md" "${SKILL_DIR}/SKILL.md"
+  echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+fi
 
 # Helper: resolve latest GitHub release asset URL matching regex
 gh_latest_url() {

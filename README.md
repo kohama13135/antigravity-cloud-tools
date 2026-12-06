@@ -3,13 +3,30 @@
 Token-efficient CLI toolkit designed for ephemeral Linux `x86_64` cloud VMs (**Cloud Antigravity** Ubuntu 24.04 and **Gemini Task** Debian 12).
 Zero compilation — installs custom Python helpers and prebuilt Linux `x86_64` binaries into `~/.local/bin` in a few seconds (2-3s via prebuilt GitHub Release bundles).
 
-## Quick Start
+## Quick Start (GitHub One-Liner)
+
+### Linux `x86_64` (Cloud Antigravity / Gemini Task)
 
 ```bash
-git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
-bash /tmp/antigravity-cloud-tools/install.sh --core
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+- Pin a release tag: `... | bash -s -- --core --ref v0.1.0`
+- Also install the agent skill (`~/.agents/skills/cloud-token-tools/SKILL.md`): add `--with-skill`
+- Fallback when `curl` piping is restricted:
+  ```bash
+  git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
+  bash /tmp/antigravity-cloud-tools/install.sh --core
+  ```
+
+### Windows (Sync Custom Helpers & `ai-kit` from GitHub)
+
+```powershell
+irm https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.ps1 | iex
+```
+
+Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.local\bin` so GitHub remains the single source of truth across both Cloud Linux and local Windows.
 
 ### Modes
 
@@ -43,4 +60,10 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## Custom Skill
 
-See [skills/cloud-token-tools/SKILL.md](skills/cloud-token-tools/SKILL.md) for the ready-to-use Cloud Antigravity & Gemini Task skill definition.
+See [skills/cloud-token-tools/SKILL.md](skills/cloud-token-tools/SKILL.md) for the ready-to-use Cloud Antigravity & Gemini Task skill definition, or install it directly with `--with-skill` (Linux) / `-WithSkill` (Windows).
+
+## Releases & CI
+
+- **CI (`.github/workflows/ci.yml`)**: Runs `ruff`, `shellcheck`, `pytest`, and an `install.sh --minimal` smoke test on every push and PR to `main`.
+- **Prebuilt Bundles (`.github/workflows/bundle-release.yml`)**: Rebuilds and smoke-tests `minimal`/`core`/`full` Linux `x86_64` bundles on Ubuntu 24.04 & Debian 12 weekly and on `main` updates, publishing to `bundles-latest`.
+- **Tagged Releases (`.github/workflows/release.yml`)**: Pushing a `v*` tag runs full lint/tests and automatically publishes a versioned GitHub Release.

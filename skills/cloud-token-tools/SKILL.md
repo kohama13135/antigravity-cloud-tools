@@ -9,20 +9,27 @@ Use prebuilt `x86_64` binaries and lightweight Python inspection helpers from `k
 
 ## 1. Quick Bootstrap (once per Cloud VM session)
 
-Check if `~/.local/bin/peek-data` exists. If not, clone `https://github.com/kohama13135/antigravity-cloud-tools.git` (`--depth 1`) and run `install.sh` with an absolute path:
+Check if `~/.local/bin/peek-data` exists. If not, run the GitHub one-liner installer directly:
 
 ```bash
-git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
-bash /tmp/antigravity-cloud-tools/install.sh --core
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+- Fallback when `curl` piping is restricted:
+  ```bash
+  git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
+  bash /tmp/antigravity-cloud-tools/install.sh --core
+  export PATH="$HOME/.local/bin:$PATH"
+  ```
 - Mode selection:
   - Single-file inspection (CSV/JSON/PDF/Word/PPTX/logs): use `--minimal` (~1-2s, all custom helpers + `uv` + `rtk`)
   - Repository exploration, search, or refactoring: use `--core` (uses 1-request prebuilt bundle when available)
   - Specific tools only: use `--only rg,fd,duckdb`
   - Full suite (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`): use `--full`
-- In environments requiring a custom HTTP User-Agent (such as Gemini Task VMs), pass `-c http.userAgent="<required-ua>"` to `git clone` and export `CURL_USER_AGENT="<required-ua>"` before running `install.sh`.
+  - Pin a specific tag/branch: add `--ref <tag|branch>`
+  - Also install this skill locally: add `--with-skill`
+- In environments requiring a custom HTTP User-Agent (such as Gemini Task VMs), pass `-A "<required-ua>"` to `curl` and export `CURL_USER_AGENT="<required-ua>"` before running `install.sh`.
 
 ## 2. Non-Interactive Shell PATH Note
 
