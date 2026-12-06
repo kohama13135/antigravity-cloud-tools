@@ -40,6 +40,11 @@ jobs:
               rm -f "$stage/$(basename "$f")"
             done
 
+            if [ "$mode" = "full" ]; then
+              for req in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb; do
+                test -e "$stage/$req" || { echo "MISSING in full stage: $req" >&2; exit 1; }
+              done
+            fi
             tar -czf "dist/${mode}-linux-x86_64.tar.gz" -C "$stage" .
             ls -lh "dist/${mode}-linux-x86_64.tar.gz"
           done
@@ -67,7 +72,7 @@ jobs:
       - name: Install minimal runtime deps
         run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl git python3 tar gzip >/dev/null
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl git libstdc++6 python3 tar gzip >/dev/null
 
       - uses: actions/checkout@v4
 
@@ -89,22 +94,27 @@ jobs:
 
           echo "=== Testing prebuilt binaries on ${{ matrix.image }} ==="
           for c in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb; do
-            printf "%-10s: " "$c"
-            if [ "$c" = "dasel" ]; then "$c" version 2>/dev/null || "$c" --help | head -n 1; else "$c" --version | head -n 1; fi
+            if [ "$c" = "dasel" ]; then
+              out="$("$c" version 2>&1 || "$c" --help 2>&1)"
+            else
+              out="$("$c" --version 2>&1)"
+            fi
+            printf "%-10s: %s\n" "$c" "${out%%$'\n'*}"
           done
 
           echo "=== Testing custom helpers ==="
-          md-toc README.md | head -n 5
-          code-outline bin/md-toc | head -n 5
+          md-toc README.md >/dev/null
+          code-outline bin/md-toc >/dev/null
           git config --global --add safe.directory "$PWD"
-          git-brief | head -n 5
-          peek-data --help | head -n 1
-          docx-peek --help | head -n 1
-          pptx-peek --help | head -n 1
+          git-brief >/dev/null
+          peek-data --help >/dev/null
+          docx-peek --help >/dev/null
+          pptx-peek --help >/dev/null
+          echo "All custom helpers OK"
 
-          echo "=== Running ai-kit tests ==="
-          PYTHONPATH=packages/ai-kit/src python3 -m unittest discover -s packages/ai-kit/tests -p 'test_*.py' || \
-            uv run --with pytest pytest packages/ai-kit/tests
+          echo "=== Running ai-kit + bin helper tests ==="
+          uv tool run --with pytest pytest -q tests/
+          PYTHONPATH=packages/ai-kit/src uv tool run --with pytest pytest -q packages/ai-kit/tests/
 
   publish-release:
     needs: [build-bundles, smoke-test]

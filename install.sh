@@ -314,8 +314,8 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
 fi
 
 # Convenience alias: sg -> ast-grep if available
-if [ -x "${BIN_DIR}/ast-grep" ] && [ ! -e "${BIN_DIR}/sg" ]; then
-  ln -sf "${BIN_DIR}/ast-grep" "${BIN_DIR}/sg"
+if [ -x "${BIN_DIR}/ast-grep" ]; then
+  ln -sf "ast-grep" "${BIN_DIR}/sg"
 fi
 
 LABEL="$MODE"
