@@ -112,7 +112,7 @@ link_system_bin() {
   if [ "$BIN_DIR" != "/usr/local/bin" ] && [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then
     local f name target
     for f in "${BIN_DIR}"/*; do
-      [ -x "$f" ] && [ -f "$f" ] || continue
+      if [ ! -x "$f" ] || [ ! -f "$f" ]; then continue; fi
       name="$(basename "$f")"
       target="/usr/local/bin/${name}"
       # Never clobber an existing non-symlink system binary
@@ -130,7 +130,7 @@ if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ "$WITH_SKILL" -eq 0 ] && [ -
   if [ "$(mode_rank "$PREV_MODE")" -ge "$(mode_rank "$MODE")" ] && [ "$(mode_rank "$MODE")" -gt 0 ]; then
     if [ "$PREV_MODE" != "slim" ] || [ "$MODE" = "slim" ]; then
       LINKED_SYS=0
-      link_system_bin && LINKED_SYS=1 || true
+      if link_system_bin; then LINKED_SYS=1; fi
       if [ "$LINKED_SYS" -eq 1 ]; then
         echo "ok: ${PREV_MODE} (cached) -> /usr/local/bin"
       else
@@ -476,7 +476,7 @@ fi
 # Auto-symlink into /usr/local/bin when writable (e.g. root in AI Studio Build / containers)
 # so non-interactive shells find all tools without `export PATH=...`
 LINKED_SYS=0
-link_system_bin && LINKED_SYS=1 || true
+if link_system_bin; then LINKED_SYS=1; fi
 
 LABEL="$MODE"
 [ "$ONLY_SET" -eq 1 ] && LABEL="only:${ONLY_TOOLS:-none}"
