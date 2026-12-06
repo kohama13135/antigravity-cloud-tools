@@ -1,29 +1,37 @@
 ---
 name: cloud-token-tools
-description: Fast token-efficient CLI toolkit for Cloud Antigravity (Ubuntu 24.04 x86_64). Use at the start of a cloud session to bootstrap lightweight search, inspection, diff, log-folding, and refactoring CLIs in seconds, and prefer them over reading large files or dumping verbose logs.
+description: Fast token-efficient CLI toolkit for ephemeral Linux x86_64 cloud VMs (Cloud Antigravity Ubuntu 24.04 and Gemini Task Debian 12). Use when inspecting repositories, large files, logs, JSON/CSV/SQLite/Excel/PDF/OpenAPI data, or doing multi-file search and refactoring in a cloud sandbox, to bootstrap lightweight CLIs in seconds and avoid dumping verbose files into context.
 ---
 
 # Cloud Token-Efficient CLI Toolkit
 
+Use prebuilt `x86_64` binaries and lightweight Python inspection helpers from `kohama13135/antigravity-cloud-tools` installed into `~/.local/bin` with zero compilation.
+
 ## 1. Quick Bootstrap (once per Cloud VM session)
 
-Check if `~/.local/bin/peek-data` exists. If not, install in ~3–5 seconds (no compilation):
+Check if `~/.local/bin/peek-data` exists. If not, clone `https://github.com/kohama13135/antigravity-cloud-tools.git` (shallow clone `--depth 1`) and run its `install.sh` script (using an absolute path to `install.sh`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash
+git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
+bash /tmp/antigravity-cloud-tools/install.sh --core
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-- Minimal (~1–2s, custom scripts + `uv` + `rtk`): add `-s -- --minimal`
-- Full (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`): add `-s -- --full`
+- In environments that require a custom HTTP User-Agent (such as Gemini Task VMs), pass `-c http.userAgent="<required-ua>"` to `git clone` and export `CURL_USER_AGENT="<required-ua>"` before running `install.sh`.
+- Minimal (~1-2s, custom scripts + `uv` + `rtk`): pass `--minimal`
+- Full (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`): pass `--full`
 
-## 2. Tool Routing (Prefer CLI Over Full-File Reads)
+## 2. Non-Interactive Shell PATH Note
+
+In non-interactive shell executions where `~/.bashrc` is not sourced automatically, prepend `export PATH="$HOME/.local/bin:$PATH"` (or call `~/.local/bin/<cmd>`) when running installed tools.
+
+## 3. Tool Routing (Prefer CLI Over Full-File Reads)
 
 | Task | Tool | Example |
 | :--- | :--- | :--- |
-| Repo size & language breakdown | `tokei` | `tokei` |
+| Repo size and language breakdown | `tokei` | `tokei` |
 | Directory tree (gitignore-aware) | `eza` | `eza --tree -L 2 --git-ignore` |
-| File / text search | `fd`, `rg` | `fd -e py`, `rg -n "pattern" src/` |
+| File and text search | `fd`, `rg` | `fd -e py`, `rg -n "pattern" src/` |
 | AST structural search / rewrite | `ast-grep` (`sg`) | `ast-grep -p 'foo($A)' -l py` |
 | Simple literal/regex replace | `sd` | `sd 'old' 'new' file.txt` |
 | Move file + rewrite `.md` links | `mv-ref` | `mv-ref old.md docs/new.md --git` |
@@ -38,7 +46,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | Python lint / format / dead code | `ruff`, `uvx` | `ruff check .`, `uvx vulture src --min-confidence 80` |
 | JS/TS unused exports / clones | `npx` | `npx knip`, `npx jscpd src` |
 
-## 3. Rules of Thumb
+## 4. Rules of Thumb
 
 - Never dump >150-line files or verbose test logs into context; inspect structure first with `md-toc`, `peek-data`, `fold-log`, `rg -n`, or `tokei`.
 - For infrequent analyzers (`vulture`, `deptry`, `lizard`, `knip`, `repomix`, `markitdown`), run on-demand via `uvx <tool>` or `npx <tool>` instead of pre-installing.

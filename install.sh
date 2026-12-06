@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Antigravity Cloud Tools fast installer (Ubuntu 24.04 / Linux x86_64)
+# Antigravity / Cloud Linux fast installer (Ubuntu 24.04 / Debian 12 / Linux x86_64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --minimal
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --full
+# Optional env vars:
+#   CURL_USER_AGENT  Custom User-Agent header for all HTTP requests
+#   GITHUB_TOKEN     Optional token to avoid GitHub API rate limits
 
 REPO="kohama13135/antigravity-cloud-tools"
 BRANCH="main"
@@ -25,10 +28,18 @@ for arg in "$@"; do
   esac
 done
 
+fetch() {
+  local args=(-fsSL)
+  if [ -n "${CURL_USER_AGENT:-}" ]; then
+    args+=(-A "$CURL_USER_AGENT")
+  fi
+  curl "${args[@]}" "$@"
+}
+
 mkdir -p "$BIN_DIR" "$LIB_DIR"
 export PATH="${BIN_DIR}:${PATH}"
 
-# Ensure ~/.local/bin is on PATH for future shells
+# Ensure ~/.local/bin is on PATH for future interactive shells
 for rc in "${HOME}/.bashrc" "${HOME}/.profile"; do
   if [ -f "$rc" ] && ! grep -q 'HOME/.local/bin' "$rc"; then
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
@@ -48,7 +59,7 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
 fi
 
 if [ -z "$SCRIPT_DIR" ]; then
-  curl -fsSL "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz" | tar -xz -C "$TMP_DIR"
+  fetch "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz" | tar -xz -C "$TMP_DIR"
   SCRIPT_DIR="${TMP_DIR}/antigravity-cloud-tools-${BRANCH}"
 fi
 
@@ -75,15 +86,53 @@ EOF
   chmod +x "${BIN_DIR}/${cmd}"
 done
 
-# Helper: resolve latest GitHub release asset URL matching regex (uses gh api if available to avoid rate limits)
+# Helper: resolve latest GitHub release asset URL matching regex
+# Uses gh api -> GITHUB_TOKEN -> GitHub expanded_assets HTML (no API rate limit) -> REST API fallback
 gh_latest_url() {
   local repo="$1" pattern="$2" json=""
   if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     json="$(gh api "repos/${repo}/releases/latest" 2>/dev/null || true)"
   fi
-  if [ -z "$json" ]; then
-    json="$(curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
+  if [ -z "$json" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
+    json="$(fetch -H "Authorization: Bearer ${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
   fi
+  if [ -n "$json" ]; then
+    printf '%s' "$json" | python3 -c "
+import json, re, sys
+data = json.load(sys.stdin)
+pat = re.compile(sys.argv[1])
+for a in data.get('assets', []):
+    u = a.get('browser_download_url', '')
+    if pat.search(a.get('name', '')):
+        print(u)
+        sys.exit(0)
+sys.exit(1)
+" "$pattern" && return 0
+  fi
+
+  # Zero-API-quota fallback via releases/latest redirect + expanded_assets HTML
+  local latest_url tag html
+  latest_url="$(fetch -o /dev/null -w '%{url_effective}' "https://github.com/${repo}/releases/latest" 2>/dev/null || true)"
+  tag="${latest_url##*/}"
+  if [ -n "$tag" ] && [ "$tag" != "latest" ]; then
+    html="$(fetch "https://github.com/${repo}/releases/expanded_assets/${tag}" 2>/dev/null || true)"
+    if [ -n "$html" ]; then
+      printf '%s' "$html" | python3 -c "
+import re, sys
+html = sys.stdin.read()
+pat = re.compile(sys.argv[1])
+for href in re.findall(r'href=\"(/[^\"]+/releases/download/[^\"]+)\"', html):
+    name = href.rsplit('/', 1)[-1]
+    if pat.search(name):
+        print('https://github.com' + href)
+        sys.exit(0)
+sys.exit(1)
+" "$pattern" && return 0
+    fi
+  fi
+
+  # Final fallback: unauthenticated REST API
+  json="$(fetch "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
   [ -n "$json" ] || return 1
   printf '%s' "$json" | python3 -c "
 import json, re, sys
@@ -117,17 +166,17 @@ install_bin() {
   mkdir -p "$work"
   case "$url" in
     *.tar.gz|*.tgz)
-      curl -fsSL "$url" | tar -xz -C "$work"
+      fetch "$url" | tar -xz -C "$work"
       ;;
     *.tar.xz)
-      curl -fsSL "$url" | tar -xJ -C "$work"
+      fetch "$url" | tar -xJ -C "$work"
       ;;
     *.zip)
-      curl -fsSL "$url" -o "${work}/pkg.zip"
+      fetch "$url" -o "${work}/pkg.zip"
       python3 -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${work}/pkg.zip" "$work"
       ;;
     *)
-      curl -fsSL "$url" -o "${work}/${bin_name}"
+      fetch "$url" -o "${work}/${bin_name}"
       ;;
   esac
   local found
@@ -149,6 +198,7 @@ spawn install_bin uv       "astral-sh/uv"          'uv-x86_64-unknown-linux-musl
 spawn install_bin rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
 
 if [ "$MODE" = "core" ] || [ "$MODE" = "full" ]; then
+  spawn install_bin rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn install_bin fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn install_bin sd       "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn install_bin yq       "mikefarah/yq"          'yq_linux_amd64$'                                  "yq"
@@ -157,7 +207,7 @@ if [ "$MODE" = "core" ] || [ "$MODE" = "full" ]; then
   spawn install_bin mdq      "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
   spawn install_bin htmlq    "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
   spawn install_bin difft    "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin ast-grep "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'               "ast-grep"
+  spawn install_bin ast-grep "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'              "ast-grep"
   spawn install_bin ruff     "astral-sh/ruff"        'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
 fi
 

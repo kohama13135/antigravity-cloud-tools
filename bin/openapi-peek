@@ -17,7 +17,16 @@ def ensure_pkg(mod: str, pkg: str) -> None:
     try:
         __import__(mod)
     except ImportError:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade", pkg])
+        import site
+
+        cmd = [sys.executable, "-m", "pip", "install", "-q", "--user", "--upgrade", pkg]
+        try:
+            subprocess.check_call(cmd, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError:
+            subprocess.check_call(cmd + ["--break-system-packages"])
+        user_site = site.getusersitepackages()
+        if user_site not in sys.path:
+            sys.path.insert(0, user_site)
 
 
 def ref_name(obj: dict | None) -> str:
