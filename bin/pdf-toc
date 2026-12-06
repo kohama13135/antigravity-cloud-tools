@@ -60,7 +60,7 @@ def inspect_pdf(path: pathlib.Path, pages_spec: str | None, max_pages: int) -> N
         else:
             for i in range(min(total, max_pages)):
                 txt = doc[i].get_text("text")
-                first = next((l.strip() for l in txt.splitlines() if l.strip()), "(empty)")
+                first = next((line.strip() for line in txt.splitlines() if line.strip()), "(empty)")
                 print(f"  p.{i + 1}\tchars={len(txt)}\t{first[:80]}")
             if total > max_pages:
                 print(f"  ... (+{total - max_pages} more pages; use --pages 1-5 to extract)")

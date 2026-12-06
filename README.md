@@ -1,5 +1,7 @@
 # antigravity-cloud-tools
 
+[![CI](https://github.com/kohama13135/antigravity-cloud-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/kohama13135/antigravity-cloud-tools/actions/workflows/ci.yml)
+
 Token-efficient CLI toolkit designed for **Cloud Antigravity** ephemeral Linux VMs (Ubuntu 24.04 / `x86_64`).
 Zero compilation — installs custom Python helpers and prebuilt Linux `x86_64` binaries into `~/.local/bin` in a few seconds.
 
@@ -35,3 +37,19 @@ export PATH="$HOME/.local/bin:$PATH"
 ## Custom Skill for Cloud Antigravity
 
 See [`skills/cloud-token-tools/SKILL.md`](skills/cloud-token-tools/SKILL.md) for the ready-to-use Antigravity skill definition.
+
+## Development
+
+```bash
+# Run tests
+(cd packages/ai-kit && uv run --group dev pytest -q)
+uvx --with pytest pytest -q tests/
+
+# Lint
+uvx ruff check packages/ai-kit tests bin/*
+shellcheck install.sh
+```
+
+## License
+
+[MIT](LICENSE)

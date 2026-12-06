@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Ruff lint
+        run: uvx ruff check packages/ai-kit tests bin/md-toc bin/mv-ref bin/sql-peek bin/openapi-peek bin/pdf-toc bin/xlsx-peek
+      - name: ShellCheck install.sh
+        run: shellcheck install.sh
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Run ai-kit tests
+        working-directory: packages/ai-kit
+        run: uv run --group dev pytest -q
+      - name: Run bin helper tests
+        run: uvx --with pytest pytest -q tests/
+
+  install-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke test install.sh (--minimal)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash install.sh --minimal
+          export PATH="$HOME/.local/bin:$PATH"
+          for cmd in peek-data diff-struct fold-log md-toc mv-ref sql-peek uv rtk; do
+            command -v "$cmd" >/dev/null
+          done
+          peek-data --help >/dev/null
+          md-toc README.md
