@@ -7,6 +7,11 @@ Google AI Studio Build（My App のサンドボックス環境）で `antigravit
 AI Studio Build / Cloud Antigravity / Gemini Task すべて共通でそのまま使えます。`install.sh` 側で **既導入スキップ（冪等）** と **`/usr/local/bin` への自動リンク**（`root` 環境なら `export PATH` 不要）を行うため、指示も最小限で済みます。
 
 ```markdown
+## Thinking & Output Hygiene
+- **Compressed reasoning**: Think in concise, telegraphic English bullets (`<=3` pre-tool, `<=5` post-tool); reply to the user in Japanese by default.
+- **Think-once, batch-first**: Never re-read unchanged files or run defensive verification loops once confirmed.
+- **Concise output**: Avoid fluff, decorative emojis, `---`, and padded tables unless needed for clarity.
+
 ## Token-Efficient CLI Workflow (`antigravity-cloud-tools`)
 - **Bootstrap (idempotent)**: Run once per session:
   `curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --slim --fast`
@@ -18,7 +23,11 @@ AI Studio Build / Cloud Antigravity / Gemini Task すべて共通でそのまま
   - Data / docs: `peek-data <json|jsonl|csv|db>`, `md-toc <md>`, `openapi-peek`, `docx-peek`, `pptx-peek`, `xlsx-peek`, `pdf-toc`
   - Build / test / noisy logs: wrap with `rtk <cmd>` (e.g. `rtk npm run build`, `rtk pytest`) or inspect via `fold-log <logfile>`
   - Semantic diff: `diff-struct <a> <b>`
-- **Output hygiene**: Keep replies concise, edit minimally without rewriting unchanged sections, and respect `--max-lines` guards on helper tools.
+- **One-shot scripts**: Prefer dedicated CLIs or single-pass Python (`python3 -c`) over multi-step shell loops; emit compact summaries (counts + capped anomalies) instead of full dumps.
+
+## Minimal-LOC & Verification
+- **Refactor-as-you-write**: Write clean, minimal-LOC code on the first pass—reuse existing helpers/libraries, collapse repeated patterns (>=2 uses), and trim dead branches/unused imports in touched scope.
+- **Verify & stay minimal**: Keep edits scoped to the request, verify with relevant build/test/linter, report only directly observed results, and never expose or commit secrets.
 ```
 
 > **Tip (`--core` を使いたい場合)**: 大規模リファクタリングで `sd`, `ast-grep` (`sg`), `difft`, `yq`, `mdq`, `htmlq`, `ruff` も使いたい場合は、上記コマンドの `--slim` を `--core` に変えてください。
