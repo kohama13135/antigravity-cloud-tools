@@ -32,7 +32,7 @@ jobs:
             stage="/tmp/stage_${mode}"
             rm -rf "$stage"
             mkdir -p "$stage"
-            BIN_DIR="$stage" bash "$PWD/install.sh" --no-bundle "--${mode}"
+            BIN_DIR="$stage" bash "$PWD/install.sh" --no-bundle --force "--${mode}"
 
             # Keep only prebuilt native binaries in the bundle (custom Python scripts come from repo)
             rm -f "$stage"/peek-data "$stage"/diff-struct "$stage"/fold-log
@@ -96,6 +96,7 @@ jobs:
           echo "=== Testing custom helpers ==="
           md-toc README.md | head -n 5
           code-outline bin/md-toc | head -n 5
+          git config --global --add safe.directory "$PWD"
           git-brief | head -n 5
           peek-data --help | head -n 1
           docx-peek --help | head -n 1

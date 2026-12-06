@@ -3,8 +3,9 @@ set -euo pipefail
 
 # Antigravity / Cloud Linux fast installer (Ubuntu 24.04 / Debian 12 / Linux x86_64)
 # Usage:
-#   bash install.sh [--minimal | --core | --full] [--no-bundle]
+#   bash install.sh [--minimal | --core | --full] [--no-bundle] [--force]
 #   bash install.sh --only rg,fd,duckdb
+#   bash install.sh --check
 # Optional env vars:
 #   BIN_DIR          Target bin directory (default: $HOME/.local/bin)
 #   CURL_USER_AGENT  Custom User-Agent header for all HTTP requests
@@ -17,6 +18,8 @@ BIN_DIR="${BIN_DIR:-${HOME}/.local/bin}"
 LIB_DIR="${HOME}/.local/lib/ai-kit"
 MODE="core"
 USE_BUNDLE=1
+FORCE=0
+CHECK_ONLY=0
 ONLY_TOOLS=""
 ONLY_SET=0
 
@@ -26,6 +29,8 @@ while [ $# -gt 0 ]; do
     --core)      MODE="core" ;;
     --full)      MODE="full" ;;
     --no-bundle) USE_BUNDLE=0 ;;
+    --force)     FORCE=1 ;;
+    --check)     CHECK_ONLY=1 ;;
     --only)
       shift
       ONLY_TOOLS="${1:-}"
@@ -38,12 +43,29 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --core | --full] [--no-bundle] [--only tool1,tool2]"
+      echo "Usage: install.sh [--minimal | --core | --full] [--no-bundle] [--force] [--only tool1,tool2] [--check]"
       exit 0
       ;;
   esac
   shift
 done
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+  echo "BIN_DIR=${BIN_DIR}"
+  case ":${PATH}:" in
+    *":${BIN_DIR}:"*) echo "PATH_STATUS=ok" ;;
+    *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
+  esac
+  export PATH="${BIN_DIR}:${PATH}"
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb; do
+    if loc="$(command -v "$c" 2>/dev/null)"; then
+      printf "OK\t%-14s\t%s\n" "$c" "$loc"
+    else
+      printf "MISS\t%-14s\t-\n" "$c"
+    fi
+  done
+  exit 0
+fi
 
 fetch() {
   local args=(-fsSL)
@@ -59,6 +81,7 @@ export PATH="${BIN_DIR}:${PATH}"
 # Ensure ~/.local/bin is on PATH for future interactive shells
 for rc in "${HOME}/.bashrc" "${HOME}/.profile"; do
   if [ -f "$rc" ] && ! grep -q 'HOME/.local/bin' "$rc"; then
+    # shellcheck disable=SC2016
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
   fi
 done
@@ -167,8 +190,14 @@ sys.exit(1)
 # Helper: download and extract a single binary from tar.gz / zip / raw
 install_bin() {
   local cmd="$1" source="$2" pattern="${3:-}" bin_name="${4:-$1}"
-  if command -v "$cmd" >/dev/null 2>&1; then
-    return 0
+  if [ "$FORCE" -eq 1 ]; then
+    if [ -x "${BIN_DIR}/${cmd}" ]; then
+      return 0
+    fi
+  else
+    if command -v "$cmd" >/dev/null 2>&1; then
+      return 0
+    fi
   fi
   local url work
   case "$source" in
@@ -206,14 +235,24 @@ install_bin() {
   fi
 }
 
-# 3. Fast path: single-request prebuilt bundle from GitHub Releases (2-3s)
+# 3. Fast path: single-request prebuilt bundle from GitHub Releases (2-3s) with SHA256 check
 BUNDLE_INSTALLED=0
 if [ "$USE_BUNDLE" -eq 1 ]; then
-  BUNDLE_URL="https://github.com/${REPO}/releases/download/${BUNDLE_TAG}/${MODE}-linux-x86_64.tar.gz"
-  if fetch "$BUNDLE_URL" -o "${TMP_DIR}/bundle.tar.gz" 2>/dev/null; then
-    tar -xzf "${TMP_DIR}/bundle.tar.gz" -C "$BIN_DIR"
-    chmod +x "${BIN_DIR}"/* 2>/dev/null || true
-    BUNDLE_INSTALLED=1
+  BUNDLE_NAME="${MODE}-linux-x86_64.tar.gz"
+  BUNDLE_BASE="https://github.com/${REPO}/releases/download/${BUNDLE_TAG}"
+  if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" -o "${TMP_DIR}/${BUNDLE_NAME}" 2>/dev/null; then
+    VERIFY_OK=1
+    if command -v sha256sum >/dev/null 2>&1 && fetch "${BUNDLE_BASE}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
+      if ! (cd "$TMP_DIR" && grep "  ${BUNDLE_NAME}$" SHA256SUMS.txt | sha256sum -c - >/dev/null 2>&1); then
+        echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
+        VERIFY_OK=0
+      fi
+    fi
+    if [ "$VERIFY_OK" -eq 1 ]; then
+      tar -xzf "${TMP_DIR}/${BUNDLE_NAME}" -C "$BIN_DIR"
+      chmod +x "${BIN_DIR}"/* 2>/dev/null || true
+      BUNDLE_INSTALLED=1
+    fi
   fi
 fi
 
@@ -234,12 +273,7 @@ should_install() {
   esac
 }
 
-if [ "$BUNDLE_INSTALLED" -eq 0 ] && { [ -z "$ONLY_TOOLS" ] && [ "$USE_BUNDLE" -eq 1 ] || [ "$USE_BUNDLE" -eq 0 ]; }; then
-  # Skip all binary downloads when explicitly passed --only ""
-  if [ -z "$ONLY_TOOLS" ] && [ "$USE_BUNDLE" -eq 0 ] && [ "$MODE" = "core" ]; then
-    # Check if --only "" was explicitly requested vs --no-bundle
-    :
-  fi
+if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   PIDS=()
   spawn_if() {
     local tier="$1"; shift
@@ -285,4 +319,4 @@ if [ -x "${BIN_DIR}/ast-grep" ] && [ ! -e "${BIN_DIR}/sg" ]; then
 fi
 
 echo "antigravity-cloud-tools (${ONLY_TOOLS:+only:${ONLY_TOOLS}}${ONLY_TOOLS:-${MODE}}) installed to ${BIN_DIR}"
-ls -1 "${BIN_DIR}" | tr '\n' ' '; echo
+find "${BIN_DIR}" -maxdepth 1 -mindepth 1 -printf '%f\n' | sort | tr '\n' ' '; echo

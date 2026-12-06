@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Ruff lint
-        run: uvx ruff check packages/ai-kit tests bin/md-toc bin/mv-ref bin/sql-peek bin/openapi-peek bin/pdf-toc bin/xlsx-peek
+        run: uvx ruff check packages/ai-kit tests bin/md-toc bin/mv-ref bin/sql-peek bin/openapi-peek bin/pdf-toc bin/xlsx-peek bin/code-outline bin/docx-peek bin/git-brief bin/pptx-peek
       - name: ShellCheck install.sh
         run: shellcheck install.sh
 

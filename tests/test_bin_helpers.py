@@ -84,3 +84,70 @@ def test_bin_help_smoke(tool: str) -> None:
     res = run_bin(tool, "--help")
     assert res.returncode == 0
     assert "usage:" in res.stdout.lower()
+
+
+def test_md_toc_max_lines_truncates(tmp_path: Path) -> None:
+    md = tmp_path / "many.md"
+    md.write_text("\n".join(f"## Heading {i}\nbody" for i in range(1, 11)) + "\n", encoding="utf-8")
+    res = run_bin("md-toc", str(md), "--max-lines", "3")
+    assert res.returncode == 0
+    assert "... (truncated, showing 3 of 11 lines)" in res.stdout
+
+
+def test_code_outline_python_and_shell(tmp_path: Path) -> None:
+    py_file = tmp_path / "sample.py"
+    py_file.write_text("class Greeter:\n    def hi(self, name):\n        return name\n", encoding="utf-8")
+    res_py = run_bin("code-outline", str(py_file))
+    assert res_py.returncode == 0
+    assert "class Greeter" in res_py.stdout
+    assert "def hi(self, name)" in res_py.stdout
+
+    sh_file = tmp_path / "sample.sh"
+    sh_file.write_text("#!/usr/bin/env bash\nhelper_fn() {\n  echo ok\n}\n", encoding="utf-8")
+    res_sh = run_bin("code-outline", str(sh_file))
+    assert res_sh.returncode == 0
+    assert "sh-fn\thelper_fn() {" in res_sh.stdout
+
+
+def test_docx_peek_and_pptx_peek(tmp_path: Path) -> None:
+    import zipfile
+
+    docx_p = tmp_path / "sample.docx"
+    with zipfile.ZipFile(docx_p, "w") as z:
+        z.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body>"
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Overview</w:t></w:r></w:p>'
+            "<w:p><w:r><w:t>Body text</w:t></w:r></w:p>"
+            "</w:body></w:document>",
+        )
+    res_docx = run_bin("docx-peek", str(docx_p), "--preview", "2")
+    assert res_docx.returncode == 0
+    assert "FILE\tsample.docx\tparagraphs=2\ttables=0\theadings=1" in res_docx.stdout
+    assert "[Heading1]\tOverview" in res_docx.stdout
+
+    pptx_p = tmp_path / "sample.pptx"
+    with zipfile.ZipFile(pptx_p, "w") as z:
+        z.writestr(
+            "ppt/slides/slide1.xml",
+            '<?xml version="1.0"?>'
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+            ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody>"
+            "<a:p><a:r><a:t>Title Slide</a:t></a:r></a:p>"
+            "<a:p><a:r><a:t>Subtitle text</a:t></a:r></a:p>"
+            "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+        )
+    res_pptx = run_bin("pptx-peek", str(pptx_p))
+    assert res_pptx.returncode == 0
+    assert "FILE\tsample.pptx\tslides=1" in res_pptx.stdout
+    assert "S1\tTitle Slide\t:: Subtitle text" in res_pptx.stdout
+
+
+def test_git_brief_in_repo() -> None:
+    res = run_bin("git-brief", str(REPO_ROOT))
+    assert res.returncode == 0
+    assert "BRANCH\t" in res.stdout
+    assert "RECENT_COMMITS" in res.stdout
