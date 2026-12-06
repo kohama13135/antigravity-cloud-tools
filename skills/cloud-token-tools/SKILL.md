@@ -24,7 +24,8 @@ export PATH="$HOME/.local/bin:$PATH"
   ```
 - Mode selection:
   - Single-file inspection (CSV/JSON/PDF/Word/PPTX/logs): use `--minimal` (~1-2s, all custom helpers + `uv` + `rtk`)
-  - Repository exploration, search, or refactoring: use `--core` (uses 1-request prebuilt bundle when available)
+  - Fast repo search & overview without heavy tools: use `--slim` (all custom helpers + `rtk`, `rg`, `fd`, `tokei`, `eza`)
+  - Repository exploration, search, or refactoring: use `--core` (uses 1-request all-in-one prebuilt bundle; add `--fast` to stream-extract without SHA256 verification)
   - Specific tools only: use `--only rg,fd,duckdb`
   - Full suite (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`): use `--full`
   - Pin a specific tag/branch: add `--ref <tag|branch>`

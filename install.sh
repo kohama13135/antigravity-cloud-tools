@@ -4,7 +4,7 @@ set -euo pipefail
 # Antigravity / Cloud Linux fast installer (Ubuntu 24.04 / Debian 12 / Linux x86_64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
-#   bash install.sh [--minimal | --core | --full] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>]
+#   bash install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>]
 #   bash install.sh --only rg,fd,duckdb
 #   bash install.sh --check
 # Optional env vars:
@@ -22,6 +22,7 @@ LIB_DIR="${HOME}/.local/lib/ai-kit"
 SKILL_DIR="${SKILL_DIR:-${HOME}/.agents/skills/cloud-token-tools}"
 MODE="core"
 USE_BUNDLE=1
+NO_VERIFY=0
 FORCE=0
 CHECK_ONLY=0
 WITH_SKILL=0
@@ -31,8 +32,10 @@ ONLY_SET=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --minimal)    MODE="minimal" ;;
+    --slim)       MODE="slim" ;;
     --core)       MODE="core" ;;
     --full)       MODE="full" ;;
+    --fast|--no-verify) NO_VERIFY=1 ;;
     --no-bundle)  USE_BUNDLE=0 ;;
     --force)      FORCE=1 ;;
     --check)      CHECK_ONLY=1 ;;
@@ -56,7 +59,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --core | --full] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
   esac
@@ -111,41 +114,45 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   fi
 fi
 
-if [ -z "$SCRIPT_DIR" ]; then
-  mkdir -p "${TMP_DIR}/repo"
-  fetch "https://github.com/${REPO}/archive/${REF}.tar.gz" | tar -xz --strip-components=1 -C "${TMP_DIR}/repo"
-  SCRIPT_DIR="${TMP_DIR}/repo"
-fi
+install_custom_from_repo() {
+  local src="$1"
+  # 1. Install custom Python helpers (bin/*)
+  for f in "${src}/bin/"*; do
+    [ -f "$f" ] || continue
+    local name
+    name="$(basename "$f")"
+    cp "$f" "${BIN_DIR}/${name}"
+    chmod +x "${BIN_DIR}/${name}"
+  done
 
-# 1. Install custom Python helpers (bin/*)
-for f in "${SCRIPT_DIR}/bin/"*; do
-  [ -f "$f" ] || continue
-  name="$(basename "$f")"
-  cp "$f" "${BIN_DIR}/${name}"
-  chmod +x "${BIN_DIR}/${name}"
-done
-
-# 2. Install ai-kit (peek-data, diff-struct, fold-log) with zero build overhead
-rm -rf "${LIB_DIR}/ai_kit"
-cp -r "${SCRIPT_DIR}/packages/ai-kit/src/ai_kit" "${LIB_DIR}/ai_kit"
-for entry in "peek-data:peek_data" "diff-struct:diff_struct" "fold-log:fold_log"; do
-  cmd="${entry%%:*}"
-  mod="${entry##*:}"
-  cat > "${BIN_DIR}/${cmd}" <<EOF
+  # 2. Install ai-kit (peek-data, diff-struct, fold-log) with zero build overhead
+  rm -rf "${LIB_DIR}/ai_kit"
+  cp -r "${src}/packages/ai-kit/src/ai_kit" "${LIB_DIR}/ai_kit"
+  local entry cmd mod
+  for entry in "peek-data:peek_data" "diff-struct:diff_struct" "fold-log:fold_log"; do
+    cmd="${entry%%:*}"
+    mod="${entry##*:}"
+    cat > "${BIN_DIR}/${cmd}" <<'EOF'
 #!/usr/bin/env python3
-import sys
-sys.path.insert(0, "${LIB_DIR}")
-from ai_kit.${mod} import main
-raise SystemExit(main())
+import os, sys
+sys.path.insert(0, os.path.expanduser("~/.local/lib/ai-kit"))
 EOF
-  chmod +x "${BIN_DIR}/${cmd}"
-done
+    printf 'from ai_kit.%s import main\nraise SystemExit(main())\n' "$mod" >> "${BIN_DIR}/${cmd}"
+    chmod +x "${BIN_DIR}/${cmd}"
+  done
 
-# 2b. Optionally install cloud-token-tools skill
-if [ "$WITH_SKILL" -eq 1 ] && [ -f "${SCRIPT_DIR}/skills/cloud-token-tools/SKILL.md" ]; then
-  mkdir -p "$SKILL_DIR"
-  cp "${SCRIPT_DIR}/skills/cloud-token-tools/SKILL.md" "${SKILL_DIR}/SKILL.md"
-  echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+  # 2b. Optionally install cloud-token-tools skill
+  if [ "$WITH_SKILL" -eq 1 ] && [ -f "${src}/skills/cloud-token-tools/SKILL.md" ]; then
+    mkdir -p "$SKILL_DIR"
+    cp "${src}/skills/cloud-token-tools/SKILL.md" "${SKILL_DIR}/SKILL.md"
+    echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+  fi
+}
+
+CUSTOM_INSTALLED=0
+if [ -n "$SCRIPT_DIR" ]; then
+  install_custom_from_repo "$SCRIPT_DIR"
+  CUSTOM_INSTALLED=1
 fi
 
 # Helper: resolve latest GitHub release asset URL matching regex
@@ -256,25 +263,94 @@ install_bin() {
   fi
 }
 
-# 3. Fast path: single-request prebuilt bundle from GitHub Releases (2-3s) with SHA256 check
+# 3. Fast path: single-request all-in-one prebuilt bundle from GitHub Releases
+#    - Prefers .tar.zst when zstd is available (smaller download + 3-5x faster extract)
+#    - Fetches bundle and SHA256SUMS.txt in parallel (or streams directly with --fast / --no-verify)
+#    - Unpacks bundled ai_kit + SKILL.md when present, avoiding a separate repo archive download
 BUNDLE_INSTALLED=0
 if [ "$USE_BUNDLE" -eq 1 ]; then
-  BUNDLE_NAME="${MODE}-linux-x86_64.tar.gz"
   BUNDLE_BASE="https://github.com/${REPO}/releases/download/${BUNDLE_TAG}"
-  if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" -o "${TMP_DIR}/${BUNDLE_NAME}" 2>/dev/null; then
-    VERIFY_OK=1
-    if command -v sha256sum >/dev/null 2>&1 && fetch "${BUNDLE_BASE}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
-      if ! (cd "$TMP_DIR" && grep "  ${BUNDLE_NAME}$" SHA256SUMS.txt | sha256sum -c - >/dev/null 2>&1); then
-        echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
-        VERIFY_OK=0
+  EXTS=("tar.gz")
+  if command -v zstd >/dev/null 2>&1; then
+    EXTS=("tar.zst" "tar.gz")
+  fi
+
+  # Fetch SHA256SUMS.txt in background in parallel with the bundle download
+  SUMS_PID=""
+  if [ "$NO_VERIFY" -eq 0 ] && command -v sha256sum >/dev/null 2>&1; then
+    fetch "${BUNDLE_BASE}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null &
+    SUMS_PID=$!
+  fi
+
+  for ext in "${EXTS[@]}"; do
+    BUNDLE_NAME="${MODE}-linux-x86_64.${ext}"
+    if [ "$NO_VERIFY" -eq 1 ]; then
+      if [ "$ext" = "tar.zst" ]; then
+        if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | zstd -d -q | tar -xf - -C "$BIN_DIR"; then
+          BUNDLE_INSTALLED=1
+          break
+        fi
+      else
+        if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | tar -xzf - -C "$BIN_DIR"; then
+          BUNDLE_INSTALLED=1
+          break
+        fi
+      fi
+    else
+      if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" -o "${TMP_DIR}/${BUNDLE_NAME}" 2>/dev/null; then
+        VERIFY_OK=1
+        if [ -n "$SUMS_PID" ]; then
+          wait "$SUMS_PID" 2>/dev/null || true
+          SUMS_PID=""
+        fi
+        if [ -s "${TMP_DIR}/SHA256SUMS.txt" ] && grep -q "  ${BUNDLE_NAME}$" "${TMP_DIR}/SHA256SUMS.txt"; then
+          if ! (cd "$TMP_DIR" && grep "  ${BUNDLE_NAME}$" SHA256SUMS.txt | sha256sum -c - >/dev/null 2>&1); then
+            echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
+            VERIFY_OK=0
+          fi
+        fi
+        if [ "$VERIFY_OK" -eq 1 ]; then
+          if [ "$ext" = "tar.zst" ]; then
+            zstd -d -q -c "${TMP_DIR}/${BUNDLE_NAME}" | tar -xf - -C "$BIN_DIR"
+          else
+            tar -xzf "${TMP_DIR}/${BUNDLE_NAME}" -C "$BIN_DIR"
+          fi
+          BUNDLE_INSTALLED=1
+          break
+        fi
       fi
     fi
-    if [ "$VERIFY_OK" -eq 1 ]; then
-      tar -xzf "${TMP_DIR}/${BUNDLE_NAME}" -C "$BIN_DIR"
-      chmod +x "${BIN_DIR}"/* 2>/dev/null || true
-      BUNDLE_INSTALLED=1
-    fi
+  done
+
+  if [ -n "$SUMS_PID" ]; then
+    wait "$SUMS_PID" 2>/dev/null || true
   fi
+
+  if [ "$BUNDLE_INSTALLED" -eq 1 ]; then
+    if [ -d "${BIN_DIR}/.bundle-meta" ]; then
+      if [ "$CUSTOM_INSTALLED" -eq 0 ] && [ "$REF" = "main" ]; then
+        if [ -d "${BIN_DIR}/.bundle-meta/ai_kit" ]; then
+          rm -rf "${LIB_DIR}/ai_kit"
+          mv "${BIN_DIR}/.bundle-meta/ai_kit" "${LIB_DIR}/ai_kit"
+          CUSTOM_INSTALLED=1
+        fi
+        if [ "$WITH_SKILL" -eq 1 ] && [ -f "${BIN_DIR}/.bundle-meta/SKILL.md" ]; then
+          mkdir -p "$SKILL_DIR"
+          mv "${BIN_DIR}/.bundle-meta/SKILL.md" "${SKILL_DIR}/SKILL.md"
+          echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+        fi
+      fi
+      rm -rf "${BIN_DIR}/.bundle-meta"
+    fi
+    chmod +x "${BIN_DIR}"/* 2>/dev/null || true
+  fi
+fi
+
+# Fetch repo tarball only if custom helpers were not installed locally or via all-in-one bundle
+if [ "$CUSTOM_INSTALLED" -eq 0 ]; then
+  mkdir -p "${TMP_DIR}/repo"
+  fetch "https://github.com/${REPO}/archive/${REF}.tar.gz" | tar -xz --strip-components=1 -C "${TMP_DIR}/repo"
+  install_custom_from_repo "${TMP_DIR}/repo"
 fi
 
 # 4. Fallback or --only mode: install requested binaries in parallel
@@ -288,7 +364,8 @@ should_install() {
   fi
   case "$MODE:$tier" in
     minimal:minimal) return 0 ;;
-    core:minimal|core:core) return 0 ;;
+    slim:slim) return 0 ;;
+    core:minimal|core:slim|core:core) return 0 ;;
     full:*) return 0 ;;
     *) return 1 ;;
   esac
@@ -305,17 +382,22 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
     fi
   }
 
+  # Slim tier (ultra-light search & repo exploration; also included in core/full)
+  spawn_if slim    rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if slim    rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if slim    fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if slim    tokei    "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
+  spawn_if slim    eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
+
   # Minimal tier
   spawn_if minimal uv       "astral-sh/uv"          'uv-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if minimal rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+  if [ "$MODE" = "minimal" ]; then
+    spawn_if minimal rtk    "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+  fi
 
   # Core tier
-  spawn_if core    rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if core    fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if core    sd       "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if core    yq       "mikefarah/yq"          'yq_linux_amd64$'                                  "yq"
-  spawn_if core    tokei    "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
-  spawn_if core    eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if core    mdq      "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
   spawn_if core    htmlq    "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
   spawn_if core    difft    "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'

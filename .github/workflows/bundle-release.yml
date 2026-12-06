@@ -21,35 +21,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build minimal, core, and full binary bundles
+      - name: Build minimal, slim, core, and full binary bundles
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq zstd >/dev/null
+          fi
           mkdir -p dist
 
-          for mode in minimal core full; do
+          for mode in minimal slim core full; do
             stage="/tmp/stage_${mode}"
             rm -rf "$stage"
             mkdir -p "$stage"
             BIN_DIR="$stage" bash "$PWD/install.sh" --no-bundle --force "--${mode}"
 
-            # Keep only prebuilt native binaries in the bundle (custom Python scripts come from repo)
-            rm -f "$stage"/peek-data "$stage"/diff-struct "$stage"/fold-log
-            for f in bin/*; do
-              rm -f "$stage/$(basename "$f")"
+            # Strip ELF binaries to reduce download size (ignore scripts/non-strippable binaries)
+            for f in "$stage"/*; do
+              [ -f "$f" ] && [ ! -L "$f" ] || continue
+              if file -b "$f" 2>/dev/null | grep -q 'ELF'; then
+                strip --strip-unneeded "$f" 2>/dev/null || true
+              fi
             done
 
+            # Bundle ai_kit and SKILL.md so piped installs need only 1 request (zero repo tarball fetch)
+            mkdir -p "$stage/.bundle-meta"
+            cp -r "$PWD/packages/ai-kit/src/ai_kit" "$stage/.bundle-meta/ai_kit"
+            cp "$PWD/skills/cloud-token-tools/SKILL.md" "$stage/.bundle-meta/SKILL.md"
+
             if [ "$mode" = "full" ]; then
-              for req in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb; do
+              for req in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb peek-data diff-struct fold-log; do
                 test -e "$stage/$req" || { echo "MISSING in full stage: $req" >&2; exit 1; }
               done
             fi
             tar -czf "dist/${mode}-linux-x86_64.tar.gz" -C "$stage" .
-            ls -lh "dist/${mode}-linux-x86_64.tar.gz"
+            tar -cf - -C "$stage" . | zstd -19 -T0 -q -o "dist/${mode}-linux-x86_64.tar.zst"
+            ls -lh "dist/${mode}-linux-x86_64.tar.gz" "dist/${mode}-linux-x86_64.tar.zst"
           done
 
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+          (cd dist && sha256sum *.tar.gz *.tar.zst > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
