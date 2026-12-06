@@ -100,12 +100,19 @@ sys.exit(1)
 
 # Helper: download and extract a single binary from tar.gz / zip / raw
 install_bin() {
-  local cmd="$1" repo="$2" pattern="$3" bin_name="${4:-$1}"
+  local cmd="$1" source="$2" pattern="${3:-}" bin_name="${4:-$1}"
   if command -v "$cmd" >/dev/null 2>&1; then
     return 0
   fi
   local url work
-  url="$(gh_latest_url "$repo" "$pattern")" || { echo "WARN: failed to resolve ${cmd} (${repo})" >&2; return 0; }
+  case "$source" in
+    https://*|http://*)
+      url="$source"
+      ;;
+    *)
+      url="$(gh_latest_url "$source" "$pattern")" || { echo "WARN: failed to resolve ${cmd} (${source})" >&2; return 0; }
+      ;;
+  esac
   work="${TMP_DIR}/dl_${cmd}"
   mkdir -p "$work"
   case "$url" in
@@ -145,11 +152,11 @@ if [ "$MODE" = "core" ] || [ "$MODE" = "full" ]; then
   spawn install_bin fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn install_bin sd       "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn install_bin yq       "mikefarah/yq"          'yq_linux_amd64$'                                  "yq"
-  spawn install_bin tokei    "XAMPPRocky/tokei"      'tokei-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn install_bin tokei    "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
   spawn install_bin eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin mdq      "yshavit/mdq"           'mdq-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin htmlq    "mgdm/htmlq"            'htmlq-.*-x86_64-linux-musl\.tar\.gz$'
-  spawn install_bin difft    "Wilfred/difftastic"    'difft-x86_64-unknown-linux-gnu\.tar\.gz$'
+  spawn install_bin mdq      "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
+  spawn install_bin htmlq    "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
+  spawn install_bin difft    "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
   spawn install_bin ast-grep "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'               "ast-grep"
   spawn install_bin ruff     "astral-sh/ruff"        'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
 fi
