@@ -26,6 +26,7 @@ NO_VERIFY=0
 FORCE=0
 CHECK_ONLY=0
 WITH_SKILL=0
+VERBOSE=0
 ONLY_TOOLS=""
 ONLY_SET=0
 
@@ -40,6 +41,7 @@ while [ $# -gt 0 ]; do
     --force)      FORCE=1 ;;
     --check)      CHECK_ONLY=1 ;;
     --with-skill) WITH_SKILL=1 ;;
+    -v|--verbose) VERBOSE=1 ;;
     --ref)
       shift
       REF="${1:-main}"
@@ -129,8 +131,11 @@ if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ "$WITH_SKILL" -eq 0 ] && [ -
     if [ "$PREV_MODE" != "slim" ] || [ "$MODE" = "slim" ]; then
       LINKED_SYS=0
       link_system_bin && LINKED_SYS=1 || true
-      echo "antigravity-cloud-tools (${PREV_MODE}) already installed in ${BIN_DIR} (use --force to reinstall)"
-      [ "$LINKED_SYS" -eq 1 ] && echo "PATH: linked into /usr/local/bin (available in all shells)"
+      if [ "$LINKED_SYS" -eq 1 ]; then
+        echo "ok: ${PREV_MODE} (cached) -> /usr/local/bin"
+      else
+        echo "ok: ${PREV_MODE} (cached) -> ${BIN_DIR} (export PATH=\"${BIN_DIR}:\$PATH\")"
+      fi
       exit 0
     fi
   fi
@@ -475,10 +480,12 @@ link_system_bin && LINKED_SYS=1 || true
 
 LABEL="$MODE"
 [ "$ONLY_SET" -eq 1 ] && LABEL="only:${ONLY_TOOLS:-none}"
-echo "antigravity-cloud-tools (${LABEL}) installed to ${BIN_DIR}"
+COUNT="$(find "${BIN_DIR}" -maxdepth 1 -mindepth 1 ! -name '.*' | wc -l | tr -d ' ')"
 if [ "$LINKED_SYS" -eq 1 ]; then
-  echo "PATH: linked into /usr/local/bin (no export PATH needed)"
+  echo "ok: ${LABEL} (${COUNT} tools) -> /usr/local/bin"
 else
-  echo "PATH: run 'export PATH=\"${BIN_DIR}:\$PATH\"' in non-interactive shells"
+  echo "ok: ${LABEL} (${COUNT} tools) -> ${BIN_DIR} (export PATH=\"${BIN_DIR}:\$PATH\")"
 fi
-find "${BIN_DIR}" -maxdepth 1 -mindepth 1 ! -name '.*' -printf '%f\n' | sort | tr '\n' ' '; echo
+if [ "$VERBOSE" -eq 1 ]; then
+  find "${BIN_DIR}" -maxdepth 1 -mindepth 1 ! -name '.*' -printf '%f\n' | sort | tr '\n' ' '; echo
+fi
