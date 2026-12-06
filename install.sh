@@ -303,10 +303,10 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
 
   # Full tier
   spawn_if full    dasel    "TomWright/dasel"       'dasel_linux_amd64$'                               "dasel"
-  spawn_if full    ruplacer "your-tools/ruplacer"   'ruplacer-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    ruplacer "your-tools/ruplacer"   'ruplacer-.*x86_64-unknown-linux-gnu\.tar\.xz$'
   spawn_if full    f2       "ayoisaiah/f2"          'f2_.*_linux_amd64\.tar\.gz$'
-  spawn_if full    lychee   "lycheeverse/lychee"    'lychee-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    duckdb   "duckdb/duckdb"         'duckdb_cli-linux-amd64\.zip$'                     "duckdb"
+  spawn_if full    lychee   "lycheeverse/lychee"    'lychee-.*x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    duckdb   "duckdb/duckdb"         'duckdb[-_]cli-linux-amd64\.tar\.gz$'                     "duckdb"
 
   for pid in "${PIDS[@]}"; do
     wait "$pid" || true
@@ -318,5 +318,7 @@ if [ -x "${BIN_DIR}/ast-grep" ] && [ ! -e "${BIN_DIR}/sg" ]; then
   ln -sf "${BIN_DIR}/ast-grep" "${BIN_DIR}/sg"
 fi
 
-echo "antigravity-cloud-tools (${ONLY_TOOLS:+only:${ONLY_TOOLS}}${ONLY_TOOLS:-${MODE}}) installed to ${BIN_DIR}"
+LABEL="$MODE"
+[ "$ONLY_SET" -eq 1 ] && LABEL="only:${ONLY_TOOLS:-none}"
+echo "antigravity-cloud-tools (${LABEL}) installed to ${BIN_DIR}"
 find "${BIN_DIR}" -maxdepth 1 -mindepth 1 -printf '%f\n' | sort | tr '\n' ' '; echo

@@ -90,7 +90,7 @@ jobs:
           echo "=== Testing prebuilt binaries on ${{ matrix.image }} ==="
           for c in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb; do
             printf "%-10s: " "$c"
-            "$c" --version | head -n 1
+            if [ "$c" = "dasel" ]; then "$c" version 2>/dev/null || "$c" --help | head -n 1; else "$c" --version | head -n 1; fi
           done
 
           echo "=== Testing custom helpers ==="
