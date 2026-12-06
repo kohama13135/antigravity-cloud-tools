@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ai-kit"
+version = "0.1.0"
+description = "Token-efficient, stdlib-only CLI primitives for AI agents"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+peek-data = "ai_kit.peek_data:main"
+diff-struct = "ai_kit.diff_struct:main"
+fold-log = "ai_kit.fold_log:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_kit"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]

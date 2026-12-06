@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Move a file or directory and rewrite relative Markdown links across the workspace."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "dist",
+    "build",
+    "target",
+    ".next",
+    ".nuxt",
+}
+MD_EXTS = {".md", ".mdx"}
+SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+INLINE_LINK_RE = re.compile(
+    r"(?P<prefix>!?\[[^\]]*\]\()(?P<angle><?)(?P<target>[^)\s>]+)(?P<angle_end>>?)(?P<rest>(?:\s+[^)]*)?\))"
+)
+REF_LINK_RE = re.compile(
+    r"^(?P<prefix>\s*\[[^\]]+\]:\s*)(?P<angle><?)(?P<target>\S+?)(?P<angle_end>>?)(?P<rest>(?:\s+.*)?)$",
+    re.MULTILINE,
+)
+
+
+def find_root(start: Path) -> Path:
+    cur = start.resolve()
+    for p in (cur, *cur.parents):
+        if (p / ".git").exists():
+            return p
+    return Path.cwd().resolve()
+
+
+def build_moved_map(src: Path, dst: Path) -> dict[Path, Path]:
+    if src.is_dir():
+        mapping: dict[Path, Path] = {}
+        for f in src.rglob("*"):
+            if f.is_file():
+                mapping[f.resolve()] = (dst / f.relative_to(src)).resolve()
+        return mapping
+    return {src.resolve(): dst.resolve()}
+
+
+def iter_md_files(root: Path) -> list[Path]:
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in filenames:
+            if Path(fn).suffix.lower() in MD_EXTS:
+                out.append((Path(dirpath) / fn).resolve())
+    return out
+
+
+def split_target(raw: str) -> tuple[str, str]:
+    for sep in ("#", "?"):
+        idx = raw.find(sep)
+        if idx != -1:
+            return raw[:idx], raw[idx:]
+    return raw, ""
+
+
+def rewrite_target(
+    raw_target: str,
+    old_md_dir: Path,
+    new_md_dir: Path,
+    moved_map: dict[Path, Path],
+    update_outgoing: bool,
+) -> str | None:
+    if not raw_target or raw_target.startswith("#") or SCHEME_RE.match(raw_target):
+        return None
+    if raw_target.startswith("/"):
+        return None
+
+    path_part, suffix = split_target(raw_target)
+    if not path_part:
+        return None
+
+    decoded = unquote(path_part)
+    resolved_old = (old_md_dir / decoded).resolve()
+
+    if resolved_old in moved_map:
+        new_target_abs = moved_map[resolved_old]
+    elif update_outgoing and old_md_dir != new_md_dir and resolved_old.exists():
+        new_target_abs = resolved_old
+    else:
+        return None
+
+    rel = os.path.relpath(new_target_abs, new_md_dir).replace("\\", "/")
+    if path_part.startswith("./") and not rel.startswith("."):
+        rel = "./" + rel
+    if " " in rel and "%20" in path_part:
+        rel = rel.replace(" ", "%20")
+
+    new_raw = rel + suffix
+    return new_raw if new_raw != raw_target else None
+
+
+def rewrite_md_text(
+    text: str,
+    old_md_dir: Path,
+    new_md_dir: Path,
+    moved_map: dict[Path, Path],
+    update_outgoing: bool,
+) -> tuple[str, int]:
+    count = 0
+
+    def repl(m: re.Match[str]) -> str:
+        nonlocal count
+        new_t = rewrite_target(
+            m.group("target"), old_md_dir, new_md_dir, moved_map, update_outgoing
+        )
+        if new_t is None:
+            return m.group(0)
+        count += 1
+        return f"{m.group('prefix')}{m.group('angle')}{new_t}{m.group('angle_end')}{m.group('rest')}"
+
+    text = INLINE_LINK_RE.sub(repl, text)
+    text = REF_LINK_RE.sub(repl, text)
+    return text, count
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        prog="mv-ref",
+        description="Move a file/directory and update relative Markdown links.",
+    )
+    ap.add_argument("src", help="Source file or directory")
+    ap.add_argument("dst", help="Destination path or directory")
+    ap.add_argument("--root", help="Workspace root to scan for Markdown files (default: git root or cwd)")
+    ap.add_argument("--git", action="store_true", help="Use 'git mv' instead of filesystem move")
+    ap.add_argument("--dry-run", action="store_true", help="Preview move and link updates without modifying files")
+    ap.add_argument("--no-outgoing", action="store_true", help="Do not rewrite outgoing links inside moved .md files")
+    args = ap.parse_args()
+
+    src = Path(args.src).resolve()
+    if not src.exists():
+        print(f"error: source not found: {args.src}", file=sys.stderr)
+        return 1
+
+    dst_raw = Path(args.dst)
+    if (dst_raw.exists() and dst_raw.is_dir()) or args.dst.endswith(("/", "\\")):
+        dst = (dst_raw / src.name).resolve()
+    else:
+        dst = dst_raw.resolve()
+
+    if dst.exists():
+        print(f"error: destination already exists: {dst}", file=sys.stderr)
+        return 1
+
+    root = Path(args.root).resolve() if args.root else find_root(src.parent)
+    moved_map = build_moved_map(src, dst)
+    md_files = iter_md_files(root)
+
+    updates: list[tuple[Path, Path, str, int]] = []
+    for md in md_files:
+        old_dir = md.parent
+        new_md = moved_map.get(md, md)
+        new_dir = new_md.parent
+        try:
+            text = md.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        new_text, n = rewrite_md_text(
+            text, old_dir, new_dir, moved_map, update_outgoing=not args.no_outgoing
+        )
+        if n > 0:
+            updates.append((md, new_md, new_text, n))
+
+    rel_src = os.path.relpath(src, root).replace("\\", "/")
+    rel_dst = os.path.relpath(dst, root).replace("\\", "/")
+    prefix = "[dry-run] " if args.dry_run else ""
+    print(f"{prefix}MOVE: {rel_src} -> {rel_dst}")
+
+    if not args.dry_run:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if args.git:
+            subprocess.run(["git", "mv", str(src), str(dst)], check=True)
+        else:
+            shutil.move(str(src), str(dst))
+        for _old_md, new_md, new_text, _n in updates:
+            new_md.write_text(new_text, encoding="utf-8", newline="\n")
+
+    total_links = sum(n for _, _, _, n in updates)
+    print(f"{prefix}UPDATED: {len(updates)} md files ({total_links} links)")
+    for _old_md, new_md, _new_text, n in updates:
+        rel_md = os.path.relpath(new_md, root).replace("\\", "/")
+        print(f"  {rel_md}: {n}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

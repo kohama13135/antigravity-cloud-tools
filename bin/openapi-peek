@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pyyaml"]
+# ///
+"""Compact OpenAPI/Swagger endpoint summary (METHOD, path, summary, request/response refs)."""
+import argparse
+import json
+import pathlib
+import subprocess
+import sys
+
+METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
+
+
+def ensure_pkg(mod: str, pkg: str) -> None:
+    try:
+        __import__(mod)
+    except ImportError:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--upgrade", pkg])
+
+
+def ref_name(obj: dict | None) -> str:
+    if not isinstance(obj, dict):
+        return ""
+    if "$ref" in obj:
+        return str(obj["$ref"]).rsplit("/", 1)[-1]
+    content = obj.get("content")
+    if isinstance(content, dict):
+        for media in content.values():
+            if isinstance(media, dict) and isinstance(media.get("schema"), dict):
+                s = media["schema"]
+                if "$ref" in s:
+                    return str(s["$ref"]).rsplit("/", 1)[-1]
+                if s.get("type") == "array" and isinstance(s.get("items"), dict) and "$ref" in s["items"]:
+                    return str(s["items"]["$ref"]).rsplit("/", 1)[-1] + "[]"
+                if "type" in s:
+                    return str(s["type"])
+    return ""
+
+
+def inspect_spec(path: pathlib.Path, filt: str | None) -> None:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.suffix.lower() == ".json":
+        data = json.loads(text)
+    else:
+        ensure_pkg("yaml", "pyyaml")
+        import yaml
+        data = yaml.safe_load(text)
+
+    info = data.get("info", {}) if isinstance(data, dict) else {}
+    paths = data.get("paths", {}) if isinstance(data, dict) else {}
+    print(f"OPENAPI\t{info.get('title', path.name)}\tv={info.get('version', '?')}\tpaths={len(paths)}")
+
+    for route, item in paths.items():
+        if not isinstance(item, dict):
+            continue
+        for m in METHODS:
+            if m not in item or not isinstance(item[m], dict):
+                continue
+            op = item[m]
+            summary = str(op.get("summary") or op.get("operationId") or "").strip().replace("\n", " ")[:60]
+            if filt and filt.lower() not in f"{m} {route} {summary}".lower():
+                continue
+            req = ref_name(op.get("requestBody"))
+            resps = op.get("responses", {}) if isinstance(op.get("responses"), dict) else {}
+            ok_key = next((k for k in ("200", "201", "204", "default") if str(k) in resps), next(iter(resps), ""))
+            res = ref_name(resps.get(ok_key)) if ok_key else ""
+            io = f"req={req or '-'} res={res or '-'}"
+            print(f"  {m.upper()}\t{route}\t{io}\t{summary}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Compact OpenAPI/Swagger endpoint summary")
+    ap.add_argument("file", help="OpenAPI YAML or JSON file")
+    ap.add_argument("--filter", help="Substring filter on method/path/summary")
+    args = ap.parse_args()
+    p = pathlib.Path(args.file)
+    if not p.is_file():
+        print(f"NOT_FOUND\t{args.file}", file=sys.stderr)
+        return 1
+    inspect_spec(p, args.filter)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

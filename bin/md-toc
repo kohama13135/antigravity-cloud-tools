@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Extract Markdown headings with exact 1-based line ranges (skips fenced code blocks)."""
+import argparse
+import pathlib
+import re
+import sys
+
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def parse_md(path: pathlib.Path, max_depth: int) -> None:
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    total = len(lines)
+    in_fence = False
+    fence_char = ""
+    headings = []
+
+    for idx, line in enumerate(lines, 1):
+        m_fence = FENCE_RE.match(line)
+        if m_fence:
+            ch = m_fence.group(1)[0]
+            if not in_fence:
+                in_fence = True
+                fence_char = ch
+            elif ch == fence_char:
+                in_fence = False
+                fence_char = ""
+            continue
+        if in_fence:
+            continue
+        m = HEADING_RE.match(line)
+        if m:
+            lvl = len(m.group(1))
+            if lvl <= max_depth:
+                headings.append((idx, lvl, m.group(2).strip()))
+
+    print(f"FILE\t{path.name}\tlines={total}\theadings={len(headings)}")
+    for i, (start, lvl, title) in enumerate(headings):
+        end = total
+        for j in range(i + 1, len(headings)):
+            if headings[j][1] <= lvl:
+                end = headings[j][0] - 1
+                break
+        indent = "  " * (lvl - 1)
+        print(f"L{start}-L{end}\t{indent}{'#' * lvl} {title}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Markdown TOC with line ranges")
+    ap.add_argument("files", nargs="+", help="Markdown file path(s)")
+    ap.add_argument("--max-depth", type=int, default=4, help="Max heading level (default: 4)")
+    args = ap.parse_args()
+
+    for f in args.files:
+        p = pathlib.Path(f)
+        if not p.is_file():
+            print(f"NOT_FOUND\t{f}", file=sys.stderr)
+            continue
+        parse_md(p, args.max_depth)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
