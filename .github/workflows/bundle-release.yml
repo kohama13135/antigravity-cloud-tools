@@ -153,3 +153,19 @@ jobs:
           else
             gh release create "$TAG" dist/* --title "Prebuilt Bundles (Latest)" --notes "$NOTES"
           fi
+
+      - name: Mirror Linux bundles to Google Drive (_tools/)
+        if: secrets.GDRIVE_TOOLS_FOLDER_ID != '' && secrets.GDRIVE_REFRESH_TOKEN != ''
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_TOOLS_FOLDER_ID: ${{ secrets.GDRIVE_TOOLS_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          for f in core-linux-x86_64.tar.gz slim-linux-x86_64.tar.gz SHA256SUMS.txt; do
+            python3 tools/drive-bridge/drive_api.py upsert \
+              --folder-id "$GDRIVE_TOOLS_FOLDER_ID" \
+              --file "dist/$f" \
+              --name "$f"
+          done
