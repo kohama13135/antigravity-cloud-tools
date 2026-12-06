@@ -82,6 +82,7 @@ jobs:
           path: dist
 
       - name: Verify full bundle binaries and custom helpers
+        shell: bash
         run: |
           set -euo pipefail
           export BIN_DIR="$HOME/.local/bin"
