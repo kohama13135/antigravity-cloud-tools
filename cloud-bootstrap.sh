@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# DevBridge Linux Cloud Bootstrap (Cloud Antigravity / Gemini Task / AI Studio Build)
+# Usage:
+#   bash cloud-bootstrap.sh init <zip|owner/repo[@branch]|github-url> [workdir] [--tools slim|core] [--bundle <tar.gz>] [--digest]
+#   bash cloud-bootstrap.sh digest [workdir] [max_lines_per_md]
+#   bash cloud-bootstrap.sh pack [workdir] [output.patch]
+#   bash cloud-bootstrap.sh tools [slim|core|<path-to-tar.gz>]
+#   bash cloud-bootstrap.sh status [workdir]
+set -euo pipefail
+
+MAX_PATCH_BYTES="${DEVBRIDGE_MAX_PATCH_BYTES:-5242880}"
+TOOLS_REPO="https://github.com/kohama13135/antigravity-cloud-tools"
+TOOLS_RAW="https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+install_bundle_tarball() {
+  local tarball="$1"
+  local bin_dir="${BIN_DIR:-$HOME/.local/bin}"
+  local lib_dir="$HOME/.local/lib/ai-kit"
+  local skill_dir="$HOME/.agents/skills/cloud-token-tools"
+  local sums_file
+  sums_file="$(dirname "$tarball")/SHA256SUMS.txt"
+  if [[ -f "$sums_file" ]] && command -v sha256sum >/dev/null 2>&1; then
+    local base
+    base="$(basename "$tarball")"
+    if grep -q "  ${base}\$" "$sums_file"; then
+      (cd "$(dirname "$tarball")" && grep "  ${base}\$" SHA256SUMS.txt | sha256sum -c --status) \
+        || die "SHA-256 verification failed for $tarball"
+    fi
+  fi
+  mkdir -p "$bin_dir"
+  tar -xzf "$tarball" -C "$bin_dir"
+  if [[ -d "$bin_dir/.bundle-meta/ai_kit" ]]; then
+    mkdir -p "$lib_dir"
+    rm -rf "$lib_dir/ai_kit"
+    mv "$bin_dir/.bundle-meta/ai_kit" "$lib_dir/ai_kit"
+  fi
+  if [[ -f "$bin_dir/.bundle-meta/SKILL.md" ]]; then
+    mkdir -p "$skill_dir"
+    mv "$bin_dir/.bundle-meta/SKILL.md" "$skill_dir/SKILL.md"
+  fi
+  rm -rf "$bin_dir/.bundle-meta"
+  chmod +x "$bin_dir"/* 2>/dev/null || true
+  if [[ "$bin_dir" != "/usr/local/bin" && -d /usr/local/bin && -w /usr/local/bin ]]; then
+    local f name target
+    for f in "$bin_dir"/*; do
+      if [[ ! -x "$f" || ! -f "$f" ]]; then continue; fi
+      name="$(basename "$f")"
+      target="/usr/local/bin/$name"
+      if [[ ! -e "$target" || -L "$target" ]]; then ln -sf "$f" "$target"; fi
+    done
+  fi
+  export PATH="$bin_dir:$PATH"
+  echo "installed offline bundle from $tarball into $bin_dir"
+}
+
+find_local_bundle() {
+  local mode="${1:-core}" script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local cand
+  for cand in \
+    "./${mode}-linux-x86_64.tar.gz" \
+    "$script_dir/${mode}-linux-x86_64.tar.gz" \
+    "$script_dir/../_tools/${mode}-linux-x86_64.tar.gz" \
+    "./core-linux-x86_64.tar.gz" \
+    "./slim-linux-x86_64.tar.gz"; do
+    if [[ -f "$cand" ]]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+install_tools() {
+  local mode="${1:-core}" bundle="${2:-}"
+  export PATH="$HOME/.local/bin:$PATH"
+  if command -v rg >/dev/null 2>&1 && command -v git-brief >/dev/null 2>&1; then
+    echo "antigravity-cloud-tools already installed in $HOME/.local/bin"
+    return 0
+  fi
+  if [[ -n "$bundle" && -f "$bundle" ]]; then
+    install_bundle_tarball "$bundle"
+    return 0
+  fi
+  local local_bundle
+  if local_bundle="$(find_local_bundle "$mode")"; then
+    install_bundle_tarball "$local_bundle"
+    return 0
+  fi
+  if command -v curl >/dev/null 2>&1 && curl -fsSL "$TOOLS_RAW" | bash -s -- "--$mode"; then
+    echo "installed antigravity-cloud-tools (--$mode)"
+  else
+    local tmp="/tmp/antigravity-cloud-tools"
+    rm -rf "$tmp"
+    git clone --depth 1 "$TOOLS_REPO.git" "$tmp"
+    bash "$tmp/install.sh" "--$mode"
+  fi
+}
+
+extract_zip() {
+  local zip_path="$1" dest="$2"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$zip_path" -d "$dest"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -m zipfile -e "$zip_path" "$dest"
+  else
+    die "neither unzip nor python3 is available"
+  fi
+}
+
+clone_github_repo() {
+  local spec="$1" dest="$2" branch="" url="" token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  spec="${spec#github:}"
+  if [[ "$spec" == *@* && "$spec" != https://* ]]; then
+    branch="${spec#*@}"
+    spec="${spec%%@*}"
+  fi
+  if [[ "$spec" == https://github.com/* ]]; then
+    url="${spec%.git}.git"
+  else
+    url="https://github.com/${spec%.git}.git"
+  fi
+  local -a args=(clone --depth 1 -q)
+  [[ -n "$branch" ]] && args+=(--branch "$branch")
+  if [[ -n "$token" ]]; then
+    git -c "http.extraHeader=Authorization: Bearer ${token}" "${args[@]}" "$url" "$dest"
+  else
+    git "${args[@]}" "$url" "$dest"
+  fi
+}
+
+cmd_digest() {
+  local workdir="${1:-/tmp/devbridge-work}"
+  local max_lines="${2:-120}"
+  [[ -d "$workdir" ]] || die "workdir not found: $workdir"
+  echo "# DevBridge Project Digest ($workdir)"
+  if [[ -d "$workdir/.git" ]]; then
+    echo "- HEAD: $(git -C "$workdir" log -1 --oneline 2>/dev/null || echo 'unknown')"
+    echo ""
+    echo "## Files (first 120)"
+    git -C "$workdir" ls-files | head -n 120 | sed 's/^/- /'
+  fi
+  local -a md_files=()
+  local f
+  for f in "$workdir/README.md" "$workdir/AGENTS.md" "$workdir/CLAUDE.md"; do
+    [[ -f "$f" ]] && md_files+=("$f")
+  done
+  if [[ -d "$workdir/docs" ]]; then
+    while IFS= read -r f; do
+      md_files+=("$f")
+    done < <(find "$workdir/docs" -maxdepth 2 -type f -name '*.md' | sort)
+  fi
+  for f in ./antigravity-env-*.md; do
+    [[ -f "$f" ]] && md_files+=("$f")
+  done
+  for f in "${md_files[@]}"; do
+    local total
+    total=$(wc -l < "$f" | tr -d ' ')
+    echo ""
+    echo "## ${f#"$workdir"/} (${total} lines)"
+    head -n "$max_lines" "$f"
+    if (( total > max_lines )); then
+      echo "... (truncated at ${max_lines}/${total} lines)"
+    fi
+  done
+}
+
+cmd_init() {
+  local src="${1:-}"
+  [[ -n "$src" ]] || die "usage: cloud-bootstrap.sh init <zip|owner/repo[@branch]|github-url> [workdir] [--tools slim|core] [--digest]"
+  shift
+  local workdir="/tmp/devbridge-work" tools_mode="" bundle_path="" run_digest=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --tools) tools_mode="${2:-core}"; shift 2 ;;
+      --bundle) bundle_path="${2:-}"; tools_mode="${tools_mode:-core}"; shift 2 ;;
+      --digest) run_digest=1; shift ;;
+      *) workdir="$1"; shift ;;
+    esac
+  done
+  [[ -n "$tools_mode" ]] && install_tools "$tools_mode" "$bundle_path"
+  rm -rf "$workdir"
+  if [[ -f "$src" ]]; then
+    mkdir -p "$workdir"
+    extract_zip "$src" "$workdir"
+    git -C "$workdir" init -q -b main
+    git -C "$workdir" add -A
+    git -C "$workdir" -c user.name="DevBridge" -c user.email="devbridge@local" commit -q -m "snapshot-base"
+  elif [[ "$src" =~ ^(github:)?[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(@[A-Za-z0-9._/-]+)?$ || "$src" == https://github.com/* ]]; then
+    clone_github_repo "$src" "$workdir"
+  else
+    die "source not found or invalid GitHub spec: $src"
+  fi
+  echo "ready: $workdir (edit files then run: bash cloud-bootstrap.sh pack $workdir)"
+  (( run_digest == 1 )) && cmd_digest "$workdir"
+  return 0
+}
+
+cmd_pack() {
+  local workdir="${1:-/tmp/devbridge-work}"
+  local out="${2:-$(date -u +%Y%m%d-%H%M%S)-cloud.patch}"
+  [[ -d "$workdir/.git" ]] || die "not a DevBridge workdir: $workdir (run init first)"
+  git -C "$workdir" add -A
+  if git -C "$workdir" diff --cached --quiet; then
+    git -C "$workdir" reset -q
+    die "no changes detected in $workdir"
+  fi
+  git -C "$workdir" diff --cached --no-color > "$out"
+  git -C "$workdir" reset -q
+  local bytes
+  bytes=$(wc -c < "$out" | tr -d ' ')
+  (( bytes > 0 )) || die "generated patch is empty"
+  (( bytes <= MAX_PATCH_BYTES )) || die "patch too large: ${bytes}B > ${MAX_PATCH_BYTES}B"
+  git -C "$workdir" apply --check --reverse "$out" || die "generated patch failed reverse-apply check"
+  echo "created: $out (${bytes}B) -> upload to DevBridge/<Repo>/outbox/"
+}
+
+cmd_status() {
+  local workdir="${1:-/tmp/devbridge-work}"
+  [[ -d "$workdir/.git" ]] || die "not a DevBridge workdir: $workdir"
+  git -C "$workdir" status --short
+  git -C "$workdir" diff --stat
+}
+
+case "${1:-}" in
+  init) shift; cmd_init "$@" ;;
+  digest) shift; cmd_digest "$@" ;;
+  pack) shift; cmd_pack "$@" ;;
+  tools)
+    shift
+    if [[ -n "${1:-}" && -f "${1:-}" ]]; then
+      install_tools "core" "$1"
+    else
+      install_tools "${1:-core}" "${2:-}"
+    fi
+    ;;
+  status) shift; cmd_status "$@" ;;
+  *)
+    echo "Usage: bash cloud-bootstrap.sh <init|digest|pack|tools|status> [args...]" >&2
+    exit 1
+    ;;
+esac
