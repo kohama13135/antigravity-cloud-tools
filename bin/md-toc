@@ -9,7 +9,7 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 
-def parse_md(path: pathlib.Path, max_depth: int) -> None:
+def parse_md(path: pathlib.Path, max_depth: int, max_lines: int) -> None:
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     total = len(lines)
     in_fence = False
@@ -35,7 +35,7 @@ def parse_md(path: pathlib.Path, max_depth: int) -> None:
             if lvl <= max_depth:
                 headings.append((idx, lvl, m.group(2).strip()))
 
-    print(f"FILE\t{path.name}\tlines={total}\theadings={len(headings)}")
+    out = [f"FILE\t{path.name}\tlines={total}\theadings={len(headings)}"]
     for i, (start, lvl, title) in enumerate(headings):
         end = total
         for j in range(i + 1, len(headings)):
@@ -43,13 +43,22 @@ def parse_md(path: pathlib.Path, max_depth: int) -> None:
                 end = headings[j][0] - 1
                 break
         indent = "  " * (lvl - 1)
-        print(f"L{start}-L{end}\t{indent}{'#' * lvl} {title}")
+        out.append(f"L{start}-L{end}\t{indent}{'#' * lvl} {title}")
+
+    if max_lines > 0 and len(out) > max_lines:
+        for line in out[:max_lines]:
+            print(line)
+        print(f"... (truncated, showing {max_lines} of {len(out)} lines)")
+    else:
+        for line in out:
+            print(line)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Markdown TOC with line ranges")
     ap.add_argument("files", nargs="+", help="Markdown file path(s)")
     ap.add_argument("--max-depth", type=int, default=4, help="Max heading level (default: 4)")
+    ap.add_argument("--max-lines", type=int, default=200, help="Max output lines (0=unlimited, default: 200)")
     args = ap.parse_args()
 
     for f in args.files:
@@ -57,7 +66,7 @@ def main() -> int:
         if not p.is_file():
             print(f"NOT_FOUND\t{f}", file=sys.stderr)
             continue
-        parse_md(p, args.max_depth)
+        parse_md(p, args.max_depth, args.max_lines)
     return 0
 
 

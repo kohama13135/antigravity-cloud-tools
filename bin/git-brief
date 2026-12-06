@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Token-efficient git status, recent commits, and diff summary."""
+import argparse
+import subprocess
+import sys
+
+
+def run_git(args: list[str], cwd: str) -> str:
+    res = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Compact git repository summary")
+    ap.add_argument("path", nargs="?", default=".", help="Repository path (default: .)")
+    ap.add_argument("--commits", type=int, default=5, help="Recent commits to show (default: 5)")
+    ap.add_argument("--max-lines", type=int, default=120, help="Max output lines (0=unlimited, default: 120)")
+    args = ap.parse_args()
+
+    branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"], args.path)
+    if not branch:
+        print("NOT_A_GIT_REPO", file=sys.stderr)
+        return 1
+
+    out = [f"BRANCH\t{branch}"]
+    status = run_git(["status", "--short"], args.path)
+    if status:
+        s_lines = status.splitlines()
+        out.append(f"STATUS\t{len(s_lines)} changed")
+        out.extend(s_lines[:30])
+        if len(s_lines) > 30:
+            out.append(f"... ({len(s_lines) - 30} more changed files)")
+    else:
+        out.append("STATUS\tclean")
+
+    log = run_git(["log", f"-n{args.commits}", "--oneline"], args.path)
+    if log:
+        out.append("RECENT_COMMITS")
+        out.extend(log.splitlines())
+
+    diff_stat = run_git(["diff", "--stat"], args.path)
+    if diff_stat:
+        out.append("DIFF_STAT")
+        out.extend(diff_stat.splitlines())
+
+    staged_stat = run_git(["diff", "--cached", "--stat"], args.path)
+    if staged_stat:
+        out.append("STAGED_STAT")
+        out.extend(staged_stat.splitlines())
+
+    if args.max_lines > 0 and len(out) > args.max_lines:
+        for line in out[:args.max_lines]:
+            print(line)
+        print(f"... (truncated, showing {args.max_lines} of {len(out)} lines)")
+    else:
+        for line in out:
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

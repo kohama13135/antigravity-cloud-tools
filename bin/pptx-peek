@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Zero-dependency PowerPoint (.pptx) slide outline extractor."""
+import argparse
+import pathlib
+import re
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+
+A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+SLIDE_RE = re.compile(r"^ppt/slides/slide(\d+)\.xml$")
+
+
+def emit(lines: list[str], max_lines: int) -> None:
+    if max_lines > 0 and len(lines) > max_lines:
+        for line in lines[:max_lines]:
+            print(line)
+        print(f"... (truncated, showing {max_lines} of {len(lines)} lines)")
+    else:
+        for line in lines:
+            print(line)
+
+
+def peek_pptx(path: pathlib.Path, preview_chars: int, max_lines: int) -> None:
+    with zipfile.ZipFile(path) as zf:
+        slides = []
+        for name in zf.namelist():
+            m = SLIDE_RE.match(name)
+            if m:
+                slides.append((int(m.group(1)), name))
+        slides.sort()
+
+        out = [f"FILE\t{path.name}\tslides={len(slides)}"]
+        for num, name in slides:
+            root = ET.fromstring(zf.read(name))
+            texts = [
+                "".join(t.text or "" for t in p.findall(f".//{A_NS}t")).strip()
+                for p in root.findall(f".//{A_NS}p")
+            ]
+            texts = [t for t in texts if t]
+            title = texts[0][:100] if texts else "(no text)"
+            rest = " | ".join(texts[1:])
+            if preview_chars > 0 and rest:
+                snippet = rest[:preview_chars] + ("..." if len(rest) > preview_chars else "")
+                out.append(f"S{num}\t{title}\t:: {snippet}")
+            else:
+                out.append(f"S{num}\t{title}\t(blocks={len(texts)})")
+    emit(out, max_lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Compact .pptx slide outline")
+    ap.add_argument("files", nargs="+", help=".pptx file path(s)")
+    ap.add_argument("--preview-chars", type=int, default=100, help="Preview chars per slide body (default: 100)")
+    ap.add_argument("--max-lines", type=int, default=200, help="Max output lines (0=unlimited, default: 200)")
+    args = ap.parse_args()
+
+    for f in args.files:
+        p = pathlib.Path(f)
+        if not p.is_file():
+            print(f"NOT_FOUND\t{f}", file=sys.stderr)
+            continue
+        peek_pptx(p, args.preview_chars, args.max_lines)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

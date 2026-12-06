@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Compact source-code symbol outline with line ranges (zero dependencies)."""
+import argparse
+import ast
+import pathlib
+import re
+import sys
+
+PATTERNS = [
+    ("class", re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface|struct|enum|trait|type)\s+([A-Za-z_]\w*)")),
+    ("func", re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|func|fn|def)\s+([A-Za-z_]\w*\s*\([^)]*\))")),
+    ("method", re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)")),
+    ("sh-fn", re.compile(r"^\s*([A-Za-z_]\w*)\s*\(\)\s*\{")),
+]
+
+
+def outline_python(path: pathlib.Path) -> list[str]:
+    src = path.read_text(encoding="utf-8", errors="replace")
+    lines = src.splitlines()
+    tree = ast.parse(src, filename=str(path))
+    out = [f"FILE\t{path}\tlines={len(lines)}\tlang=python"]
+
+    def walk(nodes: list[ast.stmt], indent: int = 0) -> None:
+        pad = "  " * indent
+        for node in nodes:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                kind = "class" if isinstance(node, ast.ClassDef) else ("async def" if isinstance(node, ast.AsyncFunctionDef) else "def")
+                end = getattr(node, "end_lineno", node.lineno)
+                sig = node.name
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    args = [a.arg for a in node.args.args]
+                    sig = f"{node.name}({', '.join(args)})"
+                out.append(f"L{node.lineno}-L{end}\t{pad}{kind} {sig}")
+                if isinstance(node, ast.ClassDef):
+                    walk(node.body, indent + 1)
+
+    walk(tree.body)
+    return out
+
+
+def outline_generic(path: pathlib.Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    out = [f"FILE\t{path}\tlines={len(lines)}"]
+    for idx, line in enumerate(lines, 1):
+        for kind, pat in PATTERNS:
+            m = pat.match(line)
+            if m:
+                out.append(f"L{idx}\t{kind}\t{line.strip()[:120]}")
+                break
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Extract function/class outline with line ranges")
+    ap.add_argument("files", nargs="+", help="Source file path(s)")
+    ap.add_argument("--max-lines", type=int, default=200, help="Max output lines (0=unlimited, default: 200)")
+    args = ap.parse_args()
+
+    out: list[str] = []
+    for f in args.files:
+        p = pathlib.Path(f)
+        if not p.is_file():
+            print(f"NOT_FOUND\t{f}", file=sys.stderr)
+            continue
+        if p.suffix == ".py" or (not p.suffix and "python" in p.read_text(encoding="utf-8", errors="replace")[:80]):
+            try:
+                out.extend(outline_python(p))
+                continue
+            except SyntaxError:
+                pass
+        out.extend(outline_generic(p))
+
+    if args.max_lines > 0 and len(out) > args.max_lines:
+        for line in out[:args.max_lines]:
+            print(line)
+        print(f"... (truncated, showing {args.max_lines} of {len(out)} lines)")
+    else:
+        for line in out:
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

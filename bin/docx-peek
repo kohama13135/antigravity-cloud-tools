@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Zero-dependency Word (.docx) outline and summary extractor."""
+import argparse
+import pathlib
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+
+W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def emit(lines: list[str], max_lines: int) -> None:
+    if max_lines > 0 and len(lines) > max_lines:
+        for line in lines[:max_lines]:
+            print(line)
+        print(f"... (truncated, showing {max_lines} of {len(lines)} lines)")
+    else:
+        for line in lines:
+            print(line)
+
+
+def peek_docx(path: pathlib.Path, preview: int, max_lines: int) -> None:
+    with zipfile.ZipFile(path) as zf:
+        xml_bytes = zf.read("word/document.xml")
+    root = ET.fromstring(xml_bytes)
+    body = root.find(f"{W_NS}body")
+    if body is None:
+        print(f"FILE\t{path.name}\tempty")
+        return
+
+    paras = body.findall(f".//{W_NS}p")
+    tables = body.findall(f".//{W_NS}tbl")
+    headings: list[str] = []
+    non_empty: list[str] = []
+
+    for p in paras:
+        text = "".join(t.text or "" for t in p.findall(f".//{W_NS}t")).strip()
+        if not text:
+            continue
+        non_empty.append(text)
+        pstyle = p.find(f"{W_NS}pPr/{W_NS}pStyle")
+        style_val = pstyle.attrib.get(f"{W_NS}val", "") if pstyle is not None else ""
+        if style_val.lower().startswith("heading") or style_val.lower() in ("title", "subtitle"):
+            headings.append(f"[{style_val}]\t{text[:140]}")
+
+    out = [f"FILE\t{path.name}\tparagraphs={len(non_empty)}\ttables={len(tables)}\theadings={len(headings)}"]
+    out.extend(headings)
+    if preview > 0 and non_empty:
+        out.append("--- PREVIEW ---")
+        for p_text in non_empty[:preview]:
+            out.append(p_text[:160])
+    emit(out, max_lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Compact .docx outline and structure summary")
+    ap.add_argument("files", nargs="+", help=".docx file path(s)")
+    ap.add_argument("--preview", type=int, default=0, help="Include first N non-empty paragraphs (default: 0)")
+    ap.add_argument("--max-lines", type=int, default=200, help="Max output lines (0=unlimited, default: 200)")
+    args = ap.parse_args()
+
+    for f in args.files:
+        p = pathlib.Path(f)
+        if not p.is_file():
+            print(f"NOT_FOUND\t{f}", file=sys.stderr)
+            continue
+        peek_docx(p, args.preview, args.max_lines)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

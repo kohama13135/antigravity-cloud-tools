@@ -1,0 +1,132 @@
+name: Build & Publish Binary Bundles
+
+on:
+  schedule:
+    - cron: '0 3 * * 1' # Weekly Monday 03:00 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'install.sh'
+      - 'bin/**'
+      - 'packages/**'
+      - '.github/workflows/bundle-release.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-bundles:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build minimal, core, and full binary bundles
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          for mode in minimal core full; do
+            stage="/tmp/stage_${mode}"
+            rm -rf "$stage"
+            mkdir -p "$stage"
+            BIN_DIR="$stage" bash "$PWD/install.sh" --no-bundle "--${mode}"
+
+            # Keep only prebuilt native binaries in the bundle (custom Python scripts come from repo)
+            rm -f "$stage"/peek-data "$stage"/diff-struct "$stage"/fold-log
+            for f in bin/*; do
+              rm -f "$stage/$(basename "$f")"
+            done
+
+            tar -czf "dist/${mode}-linux-x86_64.tar.gz" -C "$stage" .
+            ls -lh "dist/${mode}-linux-x86_64.tar.gz"
+          done
+
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles
+          path: dist/
+
+  smoke-test:
+    needs: build-bundles
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu:24.04
+          - debian:12
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install minimal runtime deps
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl git python3 tar gzip >/dev/null
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundles
+          path: dist
+
+      - name: Verify full bundle binaries and custom helpers
+        run: |
+          set -euo pipefail
+          export BIN_DIR="$HOME/.local/bin"
+          mkdir -p "$BIN_DIR"
+          tar -xzf dist/full-linux-x86_64.tar.gz -C "$BIN_DIR"
+
+          # Install custom helpers without touching network
+          bash "$PWD/install.sh" --only ""
+          export PATH="$BIN_DIR:$PATH"
+
+          echo "=== Testing prebuilt binaries on ${{ matrix.image }} ==="
+          for c in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb; do
+            printf "%-10s: " "$c"
+            "$c" --version | head -n 1
+          done
+
+          echo "=== Testing custom helpers ==="
+          md-toc README.md | head -n 5
+          code-outline bin/md-toc | head -n 5
+          git-brief | head -n 5
+          peek-data --help | head -n 1
+          docx-peek --help | head -n 1
+          pptx-peek --help | head -n 1
+
+          echo "=== Running ai-kit tests ==="
+          PYTHONPATH=packages/ai-kit/src python3 -m unittest discover -s packages/ai-kit/tests -p 'test_*.py' || \
+            uv run --with pytest pytest packages/ai-kit/tests
+
+  publish-release:
+    needs: [build-bundles, smoke-test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundles
+          path: dist
+
+      - name: Publish rolling bundles-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="bundles-latest"
+          NOTES="Automated weekly prebuilt Linux x86_64 binary bundles (smoke-tested on Ubuntu 24.04 and Debian 12)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist/* --title "Prebuilt Bundles (Latest)" --notes "$NOTES"
+          fi

@@ -3,29 +3,46 @@ set -euo pipefail
 
 # Antigravity / Cloud Linux fast installer (Ubuntu 24.04 / Debian 12 / Linux x86_64)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --minimal
-#   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --full
+#   bash install.sh [--minimal | --core | --full] [--no-bundle]
+#   bash install.sh --only rg,fd,duckdb
 # Optional env vars:
+#   BIN_DIR          Target bin directory (default: $HOME/.local/bin)
 #   CURL_USER_AGENT  Custom User-Agent header for all HTTP requests
 #   GITHUB_TOKEN     Optional token to avoid GitHub API rate limits
 
 REPO="kohama13135/antigravity-cloud-tools"
 BRANCH="main"
-BIN_DIR="${HOME}/.local/bin"
+BUNDLE_TAG="bundles-latest"
+BIN_DIR="${BIN_DIR:-${HOME}/.local/bin}"
 LIB_DIR="${HOME}/.local/lib/ai-kit"
 MODE="core"
+USE_BUNDLE=1
+ONLY_TOOLS=""
+ONLY_SET=0
 
-for arg in "$@"; do
-  case "$arg" in
-    --minimal) MODE="minimal" ;;
-    --full)    MODE="full" ;;
-    --core)    MODE="core" ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --minimal)   MODE="minimal" ;;
+    --core)      MODE="core" ;;
+    --full)      MODE="full" ;;
+    --no-bundle) USE_BUNDLE=0 ;;
+    --only)
+      shift
+      ONLY_TOOLS="${1:-}"
+      ONLY_SET=1
+      USE_BUNDLE=0
+      ;;
+    --only=*)
+      ONLY_TOOLS="${1#*=}"
+      ONLY_SET=1
+      USE_BUNDLE=0
+      ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --core | --full]"
+      echo "Usage: install.sh [--minimal | --core | --full] [--no-bundle] [--only tool1,tool2]"
       exit 0
       ;;
   esac
+  shift
 done
 
 fetch() {
@@ -63,8 +80,9 @@ if [ -z "$SCRIPT_DIR" ]; then
   SCRIPT_DIR="${TMP_DIR}/antigravity-cloud-tools-${BRANCH}"
 fi
 
-# 1. Install custom Python helpers (6 scripts)
+# 1. Install custom Python helpers (bin/*)
 for f in "${SCRIPT_DIR}/bin/"*; do
+  [ -f "$f" ] || continue
   name="$(basename "$f")"
   cp "$f" "${BIN_DIR}/${name}"
   chmod +x "${BIN_DIR}/${name}"
@@ -87,7 +105,6 @@ EOF
 done
 
 # Helper: resolve latest GitHub release asset URL matching regex
-# Uses gh api -> GITHUB_TOKEN -> GitHub expanded_assets HTML (no API rate limit) -> REST API fallback
 gh_latest_url() {
   local repo="$1" pattern="$2" json=""
   if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
@@ -189,44 +206,83 @@ install_bin() {
   fi
 }
 
-# 3. Install prebuilt Linux x86_64 binaries in parallel (zero compilation)
-PIDS=()
-spawn() { "$@" & PIDS+=($!); }
-
-# Minimal tier: uv + rtk
-spawn install_bin uv       "astral-sh/uv"          'uv-x86_64-unknown-linux-musl\.tar\.gz$'
-spawn install_bin rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
-
-if [ "$MODE" = "core" ] || [ "$MODE" = "full" ]; then
-  spawn install_bin rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin sd       "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin yq       "mikefarah/yq"          'yq_linux_amd64$'                                  "yq"
-  spawn install_bin tokei    "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
-  spawn install_bin eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin mdq      "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
-  spawn install_bin htmlq    "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
-  spawn install_bin difft    "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin ast-grep "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'              "ast-grep"
-  spawn install_bin ruff     "astral-sh/ruff"        'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
+# 3. Fast path: single-request prebuilt bundle from GitHub Releases (2-3s)
+BUNDLE_INSTALLED=0
+if [ "$USE_BUNDLE" -eq 1 ]; then
+  BUNDLE_URL="https://github.com/${REPO}/releases/download/${BUNDLE_TAG}/${MODE}-linux-x86_64.tar.gz"
+  if fetch "$BUNDLE_URL" -o "${TMP_DIR}/bundle.tar.gz" 2>/dev/null; then
+    tar -xzf "${TMP_DIR}/bundle.tar.gz" -C "$BIN_DIR"
+    chmod +x "${BIN_DIR}"/* 2>/dev/null || true
+    BUNDLE_INSTALLED=1
+  fi
 fi
 
-if [ "$MODE" = "full" ]; then
-  spawn install_bin dasel    "TomWright/dasel"       'dasel_linux_amd64$'                               "dasel"
-  spawn install_bin ruplacer "your-tools/ruplacer"   'ruplacer-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin f2       "ayoisaiah/f2"          'f2_.*_linux_amd64\.tar\.gz$'
-  spawn install_bin lychee   "lycheeverse/lychee"    'lychee-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn install_bin duckdb   "duckdb/duckdb"         'duckdb_cli-linux-amd64\.zip$'                     "duckdb"
-fi
+# 4. Fallback or --only mode: install requested binaries in parallel
+should_install() {
+  local cmd="$1" tier="$2"
+  if [ "$ONLY_SET" -eq 1 ]; then
+    case ",${ONLY_TOOLS}," in
+      *",${cmd},"*) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+  case "$MODE:$tier" in
+    minimal:minimal) return 0 ;;
+    core:minimal|core:core) return 0 ;;
+    full:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
-for pid in "${PIDS[@]}"; do
-  wait "$pid" || true
-done
+if [ "$BUNDLE_INSTALLED" -eq 0 ] && { [ -z "$ONLY_TOOLS" ] && [ "$USE_BUNDLE" -eq 1 ] || [ "$USE_BUNDLE" -eq 0 ]; }; then
+  # Skip all binary downloads when explicitly passed --only ""
+  if [ -z "$ONLY_TOOLS" ] && [ "$USE_BUNDLE" -eq 0 ] && [ "$MODE" = "core" ]; then
+    # Check if --only "" was explicitly requested vs --no-bundle
+    :
+  fi
+  PIDS=()
+  spawn_if() {
+    local tier="$1"; shift
+    local cmd="$1"
+    if should_install "$cmd" "$tier"; then
+      install_bin "$@" &
+      PIDS+=($!)
+    fi
+  }
+
+  # Minimal tier
+  spawn_if minimal uv       "astral-sh/uv"          'uv-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if minimal rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+
+  # Core tier
+  spawn_if core    rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if core    fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if core    sd       "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if core    yq       "mikefarah/yq"          'yq_linux_amd64$'                                  "yq"
+  spawn_if core    tokei    "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
+  spawn_if core    eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if core    mdq      "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
+  spawn_if core    htmlq    "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
+  spawn_if core    difft    "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if core    ast-grep "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'               "ast-grep"
+  spawn_if core    ruff     "astral-sh/ruff"        'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
+
+  # Full tier
+  spawn_if full    dasel    "TomWright/dasel"       'dasel_linux_amd64$'                               "dasel"
+  spawn_if full    ruplacer "your-tools/ruplacer"   'ruplacer-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    f2       "ayoisaiah/f2"          'f2_.*_linux_amd64\.tar\.gz$'
+  spawn_if full    lychee   "lycheeverse/lychee"    'lychee-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    duckdb   "duckdb/duckdb"         'duckdb_cli-linux-amd64\.zip$'                     "duckdb"
+
+  for pid in "${PIDS[@]}"; do
+    wait "$pid" || true
+  done
+fi
 
 # Convenience alias: sg -> ast-grep if available
 if [ -x "${BIN_DIR}/ast-grep" ] && [ ! -e "${BIN_DIR}/sg" ]; then
   ln -sf "${BIN_DIR}/ast-grep" "${BIN_DIR}/sg"
 fi
 
-echo "antigravity-cloud-tools (${MODE}) installed to ${BIN_DIR}"
+echo "antigravity-cloud-tools (${ONLY_TOOLS:+only:${ONLY_TOOLS}}${ONLY_TOOLS:-${MODE}}) installed to ${BIN_DIR}"
 ls -1 "${BIN_DIR}" | tr '\n' ' '; echo
