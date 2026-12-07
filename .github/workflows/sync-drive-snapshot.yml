@@ -1,8 +1,6 @@
 name: Sync Drive Snapshot
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -53,6 +51,10 @@ jobs:
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           GDRIVE_SNAPSHOT_FOLDER_ID: ${{ secrets.GDRIVE_SNAPSHOT_FOLDER_ID }}
         run: |
+          if [ -z "${GDRIVE_SNAPSHOT_FOLDER_ID:-}" ] || [ -z "${GDRIVE_REFRESH_TOKEN:-}" ]; then
+            echo "Skipping Google Drive snapshot sync (GDRIVE secrets not configured)."
+            exit 0
+          fi
           python3 tools/drive-bridge/drive_api.py upsert \
             --folder-id "$GDRIVE_SNAPSHOT_FOLDER_ID" \
             --file latest-main.zip \
