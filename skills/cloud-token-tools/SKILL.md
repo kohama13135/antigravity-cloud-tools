@@ -27,7 +27,7 @@ export PATH="$HOME/.local/bin:$PATH"
   - Fast repo search & overview without heavy tools: use `--slim` (all custom helpers + `rtk`, `rg`, `fd`, `tokei`, `eza`)
   - Repository exploration, search, or refactoring: use `--core` (uses 1-request all-in-one prebuilt bundle; add `--fast` to stream-extract without SHA256 verification)
   - Specific tools only: use `--only rg,fd,duckdb`
-  - Full suite (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`): use `--full`
+  - Full suite (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome`, `ty`, `xh`, `hurl`, `oxipng`, `resvg`): use `--full`
   - Pin a specific tag/branch: add `--ref <tag|branch>`
   - Also install this skill locally: add `--with-skill`
 - In environments requiring a custom HTTP User-Agent (such as Gemini Task VMs), pass `-A "<required-ua>"` to `curl` and export `CURL_USER_AGENT="<required-ua>"` before running `install.sh`.
@@ -56,11 +56,13 @@ In non-interactive shell executions where `~/.bashrc` is not sourced automatical
 | Semantic JSON/CSV diff | `diff-struct` | `diff-struct a.json b.json` |
 | Structural code diff | `difft` | `difft a.py b.py` |
 | Dedup noisy logs / errors | `fold-log`, `rtk` | `fold-log build.log`, `rtk pytest` |
-| Python lint / format / dead code | `ruff`, `uvx` | `ruff check .`, `uvx vulture src --min-confidence 80` |
+| Python lint / format / type check / dead code | `ruff`, `ty`, `uvx` | `ruff check .`, `ty check`, `uvx vulture src --min-confidence 80` |
+| HTTP client / API test | `xh`, `hurl` | `xh GET https://httpbin.org/get`, `hurl test.hurl` |
+| PNG optimize / SVG render | `oxipng`, `resvg` | `oxipng -o 4 img.png`, `resvg icon.svg icon.png` |
 | JS/TS unused exports / clones | `npx` | `npx knip`, `npx jscpd src` |
 
 ## 4. Rules of Thumb
 
 - Never dump >150-line files or verbose test logs into context; inspect structure first with `code-outline`, `md-toc`, `peek-data`, `fold-log`, `git-brief`, `rg -n`, or `tokei`.
 - Custom helpers support `--max-lines` (default 200) to prevent accidental output explosions.
-- For infrequent analyzers (`vulture`, `deptry`, `lizard`, `knip`, `repomix`, `markitdown`), run on-demand via `uvx <tool>` or `npx <tool>` instead of pre-installing.
+- For infrequent or Python-ecosystem analyzers (`vulture`, `deptry`, `lizard`, `complexipy`, `tach`, `code-review-graph`, `jcodemunch-mcp`, `cocoindex-code`, `knip`, `repomix`, `markitdown`), run on-demand via `uvx <tool>` or `npx <tool>` instead of pre-installing.

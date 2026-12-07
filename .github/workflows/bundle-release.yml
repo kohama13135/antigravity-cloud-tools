@@ -51,7 +51,7 @@ jobs:
             cp "$PWD/skills/cloud-token-tools/SKILL.md" "$stage/.bundle-meta/SKILL.md"
 
             if [ "$mode" = "full" ]; then
-              for req in uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome peek-data diff-struct fold-log; do
+              for req in uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg peek-data diff-struct fold-log; do
                 test -e "$stage/$req" || { echo "MISSING in full stage: $req" >&2; exit 1; }
               done
             fi
@@ -105,7 +105,7 @@ jobs:
           export PATH="$BIN_DIR:$PATH"
 
           echo "=== Testing prebuilt binaries on ${{ matrix.image }} ==="
-          for c in uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome; do
+          for c in uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg; do
             if [ "$c" = "dasel" ]; then
               out="$("$c" version 2>&1 || "$c" --help 2>&1)"
             else

@@ -75,7 +75,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
@@ -463,6 +463,11 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    just       "casey/just"            'just-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    mlr        "johnkerl/miller"       'miller-.*-linux-amd64\.tar\.gz$'
   spawn_if full    biome      "biomejs/biome"         '^biome-linux-x64-musl$'                            "biome"
+  spawn_if full    ty         "astral-sh/ty"          'ty-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    xh         "ducaale/xh"            'xh-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    hurl       "Orange-OpenSource/hurl" 'hurl-.*-x86_64-unknown-linux-gnu\.tar\.gz$'
+  spawn_if full    oxipng     "oxipng/oxipng"         'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    resvg      "linebender/resvg"      '^resvg-linux-x86_64\.tar\.gz$'
 
   for pid in "${PIDS[@]}"; do
     wait "$pid" || true
