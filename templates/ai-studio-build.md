@@ -30,7 +30,7 @@ AI Studio Build / Cloud Antigravity / Gemini Task すべて共通でそのまま
 - **Verify & stay minimal**: Keep edits scoped to the request, verify with relevant build/test/linter, report only directly observed results, and never expose or commit secrets.
 ```
 
-> **Tip (`--core` を使いたい場合)**: 大規模リファクタリングで `sd`, `ast-grep` (`sg`), `difft`, `yq`, `mdq`, `htmlq`, `ruff` も使いたい場合は、上記コマンドの `--slim` を `--core` に変えてください。
+> **Tip (`--core` を使いたい場合)**: 大規模リファクタリングや静的解析で `scc`, `sd`, `ast-grep` (`sg`), `difft`, `yq`, `mdq`, `htmlq`, `ruff` も使いたい場合は、上記コマンドの `--slim` を `--core` に変えてください。
 
 ## 2. 初回チャットで手動導入するだけのワンライナー
 
