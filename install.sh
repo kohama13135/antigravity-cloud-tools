@@ -75,7 +75,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
@@ -448,6 +448,7 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if core    yq         "mikefarah/yq"          'yq_linux_amd64$'                                   "yq"
   spawn_if core    gh         "cli/cli"               'gh_.*_linux_amd64\.tar\.gz$'
   spawn_if core    shellcheck "koalaman/shellcheck"   'shellcheck-.*\.linux\.x86_64\.tar\.xz$'
+  spawn_if core    scc        "boyter/scc"            'scc_Linux_x86_64\.tar\.gz$'
   spawn_if core    mdq        "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
   spawn_if core    htmlq      "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
   spawn_if core    difft      "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'

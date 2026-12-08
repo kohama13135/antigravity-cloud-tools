@@ -32,7 +32,7 @@ Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
 
 | Mode | Command | What it installs |
 | :--- | :--- | :--- |
-| **Core** (default) | `bash install.sh --core` | 13 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `shellcheck`, `tokei`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
+| **Core** (default) | `bash install.sh --core` | 13 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `shellcheck`, `tokei`, `scc`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
 | **Slim** | `bash install.sh --slim` | 13 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
 | **Minimal** | `bash install.sh --minimal` | 13 custom commands + `uv`, `rtk` |
 | **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome` |
