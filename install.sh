@@ -74,6 +74,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+if [ "$MODE" = "full" ] && [ "$ONLY_SET" -eq 0 ]; then
+  WITH_SKILL=1
+  WITH_AGY_FAST=1
+  WITH_ANDROID=1
+fi
+
 if [ "$CHECK_ONLY" -eq 1 ]; then
   echo "BIN_DIR=${BIN_DIR}"
   case ":${PATH}:" in
