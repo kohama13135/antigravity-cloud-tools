@@ -107,7 +107,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 fi
 
 fetch() {
-  local args=(-fsSL)
+  local args=(-fsSL --retry 2 --retry-delay 1)
   if [ -n "${CURL_USER_AGENT:-}" ]; then
     args+=(-A "$CURL_USER_AGENT")
   fi
@@ -252,17 +252,41 @@ if [ -n "$SCRIPT_DIR" ]; then
   CUSTOM_INSTALLED=1
 fi
 
-# Helper: resolve latest GitHub release asset URL matching regex
-gh_latest_url() {
-  local repo="$1" pattern="$2" json=""
-  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    json="$(gh api "repos/${repo}/releases/latest" 2>/dev/null || true)"
+# Cache environment capabilities once (avoids 50+ redundant gh auth status / python3 spawns)
+GH_AUTH_OK=0
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  GH_AUTH_OK=1
+fi
+HAS_JQ=0
+if command -v jq >/dev/null 2>&1; then
+  HAS_JQ=1
+fi
+HAS_UNZIP=0
+if command -v unzip >/dev/null 2>&1; then
+  HAS_UNZIP=1
+fi
+
+extract_zip() {
+  local zipfile="$1" dest="$2"
+  if [ "$HAS_UNZIP" -eq 1 ]; then
+    unzip -qo "$zipfile" -d "$dest"
+  else
+    python3 -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zipfile" "$dest"
   fi
-  if [ -z "$json" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
-    json="$(fetch -H "Authorization: Bearer ${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
+}
+
+match_release_asset() {
+  local pattern="$1"
+  if [ "$HAS_JQ" -eq 1 ]; then
+    local url
+    url="$(jq -r --arg pat "$pattern" '[.assets[]? | select(.name | test($pat)) | .browser_download_url][0] // empty')"
+    if [ -n "$url" ]; then
+      printf '%s\n' "$url"
+      return 0
+    fi
+    return 1
   fi
-  if [ -n "$json" ]; then
-    printf '%s' "$json" | python3 -c "
+  python3 -c "
 import json, re, sys
 data = json.load(sys.stdin)
 pat = re.compile(sys.argv[1])
@@ -272,7 +296,20 @@ for a in data.get('assets', []):
         print(u)
         sys.exit(0)
 sys.exit(1)
-" "$pattern" && return 0
+" "$pattern"
+}
+
+# Helper: resolve latest GitHub release asset URL matching regex
+gh_latest_url() {
+  local repo="$1" pattern="$2" json=""
+  if [ "$GH_AUTH_OK" -eq 1 ]; then
+    json="$(gh api "repos/${repo}/releases/latest" 2>/dev/null || true)"
+  fi
+  if [ -z "$json" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
+    json="$(fetch -H "Authorization: Bearer ${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
+  fi
+  if [ -n "$json" ]; then
+    printf '%s' "$json" | match_release_asset "$pattern" && return 0
   fi
 
   # Zero-API-quota fallback via releases/latest redirect + expanded_assets HTML
@@ -299,17 +336,7 @@ sys.exit(1)
   # Final fallback: unauthenticated REST API
   json="$(fetch "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
   [ -n "$json" ] || return 1
-  printf '%s' "$json" | python3 -c "
-import json, re, sys
-data = json.load(sys.stdin)
-pat = re.compile(sys.argv[1])
-for a in data.get('assets', []):
-    u = a.get('browser_download_url', '')
-    if pat.search(a.get('name', '')):
-        print(u)
-        sys.exit(0)
-sys.exit(1)
-" "$pattern"
+  printf '%s' "$json" | match_release_asset "$pattern"
 }
 
 # Helper: download and extract a single binary from tar.gz / zip / raw
@@ -347,7 +374,7 @@ install_bin() {
       ;;
     *.zip)
       fetch "$url" -o "${work}/pkg.zip"
-      python3 -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${work}/pkg.zip" "$work"
+      extract_zip "${work}/pkg.zip" "$work"
       ;;
     *)
       fetch "$url" -o "${work}/${bin_name}"
@@ -361,6 +388,28 @@ install_bin() {
   else
     echo "WARN: binary ${bin_name} not found in archive for ${cmd}" >&2
   fi
+}
+
+# Helper: download libwebp once and install both cwebp and dwebp
+install_webp() {
+  local need=0
+  if [ "$FORCE" -eq 1 ]; then
+    if [ ! -x "${BIN_DIR}/cwebp" ] || [ ! -x "${BIN_DIR}/dwebp" ]; then need=1; fi
+  else
+    if ! command -v cwebp >/dev/null 2>&1 || ! command -v dwebp >/dev/null 2>&1; then need=1; fi
+  fi
+  [ "$need" -eq 1 ] || return 0
+  local work="${TMP_DIR}/dl_libwebp"
+  mkdir -p "$work"
+  fetch "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" | tar -xz -C "$work"
+  local b found
+  for b in cwebp dwebp; do
+    found="$(find "$work" -type f -name "$b" | head -n 1)"
+    if [ -n "$found" ]; then
+      cp "$found" "${BIN_DIR}/${b}"
+      chmod +x "${BIN_DIR}/${b}"
+    fi
+  done
 }
 
 # Helper: download an executable uber-JAR into ANDROID_LIB_DIR and create a wrapper in BIN_DIR
@@ -398,7 +447,7 @@ install_zip_tool() {
   rm -rf "$dest"
   mkdir -p "$dest"
   fetch "$url" -o "${TMP_DIR}/${cmd}.zip" || { echo "WARN: failed to download ${cmd}" >&2; return 0; }
-  python3 -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${TMP_DIR}/${cmd}.zip" "$dest"
+  extract_zip "${TMP_DIR}/${cmd}.zip" "$dest"
   local found
   found="$(find "$dest" -type f -path "*/bin/${bin_name}" | head -n 1)"
   if [ -n "$found" ]; then
@@ -408,6 +457,36 @@ install_zip_tool() {
     echo "WARN: binary bin/${bin_name} not found in archive for ${cmd}" >&2
   fi
 }
+
+# Start Android JVM/npm host-extra installs in background BEFORE bundle download to overlap latency
+ANDROID_BG_PIDS=()
+if [ "$WITH_ANDROID" -eq 1 ]; then
+  install_jar_tool detekt     "detekt/detekt"          'detekt-cli-.*-all\.jar$' &
+  ANDROID_BG_PIDS+=($!)
+  install_jar_tool bundletool "google/bundletool"      'bundletool-all-.*\.jar$' &
+  ANDROID_BG_PIDS+=($!)
+  install_zip_tool diffuse    "JakeWharton/diffuse"    'diffuse-.*\.zip$' "diffuse" &
+  ANDROID_BG_PIDS+=($!)
+  install_zip_tool jadx       "skylot/jadx"            '^jadx-[0-9].*\.zip$' "jadx" &
+  ANDROID_BG_PIDS+=($!)
+  install_zip_tool maestro    "mobile-dev-inc/Maestro" '^maestro\.zip$' "maestro" &
+  ANDROID_BG_PIDS+=($!)
+
+  if command -v npm >/dev/null 2>&1; then
+    if [ "$FORCE" -eq 1 ] || ! command -v svgo >/dev/null 2>&1 || ! command -v svg2vectordrawable >/dev/null 2>&1; then
+      (
+        mkdir -p "${ANDROID_LIB_DIR}/npm"
+        npm install --prefer-offline --no-package-lock --omit=dev --no-audit --no-fund --silent --prefix "${ANDROID_LIB_DIR}/npm" svgo svg2vectordrawable >/dev/null 2>&1
+        for nb in svgo svg2vectordrawable s2v; do
+          if [ -x "${ANDROID_LIB_DIR}/npm/node_modules/.bin/${nb}" ]; then
+            ln -sf "${ANDROID_LIB_DIR}/npm/node_modules/.bin/${nb}" "${BIN_DIR}/${nb}"
+          fi
+        done
+      ) &
+      ANDROID_BG_PIDS+=($!)
+    fi
+  fi
+fi
 
 # 3. Fast path: single-request all-in-one prebuilt bundle from GitHub Releases
 #    - Prefers .tar.zst when zstd is available (smaller download + 3-5x faster extract)
@@ -534,8 +613,10 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    qsv         "dathere/qsv"              'qsv-.*-x86_64-unknown-linux-musl\.zip$'              "qsv"
   spawn_if full    ktlint      "pinterest/ktlint"         '^ktlint$'                                          "ktlint"
   spawn_if full    ktfmt       "facebook/ktfmt"           'ktfmt-linux-x86_64-.*\.tar\.gz$'                   "ktfmt"
-  spawn_if full    cwebp       "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "cwebp"
-  spawn_if full    dwebp       "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "dwebp"
+  if should_install cwebp full || should_install dwebp full; then
+    install_webp &
+    PIDS+=($!)
+  fi
   spawn_if full    xerj        "xerj-org/xerj"            'xerj-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    biome       "biomejs/biome"            '^biome-linux-x64-musl$'                            "biome"
   spawn_if core    gh          "cli/cli"                  'gh_.*_linux_amd64\.tar\.gz$'
@@ -605,7 +686,8 @@ if [ "$ONLY_SET" -eq 0 ]; then
   printf '%s\n' "$MODE" > "${BIN_DIR}/.installed-mode"
 fi
 
-# Optional: install Android/Kotlin modern CLI tools in parallel (skipped if already present from bundle)
+# Optional: ensure native Android/Kotlin binaries (fast no-op if already present from bundle)
+# and wait for early background Android JVM/npm/CLI installs
 if [ "$WITH_ANDROID" -eq 1 ]; then
   ANDROID_PIDS=()
   install_bin ktlint "pinterest/ktlint" '^ktlint$' "ktlint" &
@@ -616,40 +698,10 @@ if [ "$WITH_ANDROID" -eq 1 ]; then
   ANDROID_PIDS+=($!)
   install_bin oxipng "oxipng/oxipng"    'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$' &
   ANDROID_PIDS+=($!)
-  install_bin cwebp  "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "cwebp" &
-  ANDROID_PIDS+=($!)
-  install_bin dwebp  "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "dwebp" &
+  install_webp &
   ANDROID_PIDS+=($!)
 
-  # JVM / archive-based Android tools (require Java at runtime)
-  install_jar_tool detekt     "detekt/detekt"          'detekt-cli-.*-all\.jar$' &
-  ANDROID_PIDS+=($!)
-  install_jar_tool bundletool "google/bundletool"      'bundletool-all-.*\.jar$' &
-  ANDROID_PIDS+=($!)
-  install_zip_tool diffuse    "JakeWharton/diffuse"    'diffuse-.*\.zip$' "diffuse" &
-  ANDROID_PIDS+=($!)
-  install_zip_tool jadx       "skylot/jadx"            '^jadx-[0-9].*\.zip$' "jadx" &
-  ANDROID_PIDS+=($!)
-  install_zip_tool maestro    "mobile-dev-inc/Maestro" '^maestro\.zip$' "maestro" &
-  ANDROID_PIDS+=($!)
-
-  # Node-based SVG / VectorDrawable tools (when npm is available)
-  if command -v npm >/dev/null 2>&1; then
-    if [ "$FORCE" -eq 1 ] || ! command -v svgo >/dev/null 2>&1 || ! command -v svg2vectordrawable >/dev/null 2>&1; then
-      (
-        mkdir -p "${ANDROID_LIB_DIR}/npm"
-        npm install --no-audit --no-fund --silent --prefix "${ANDROID_LIB_DIR}/npm" svgo svg2vectordrawable >/dev/null 2>&1
-        for nb in svgo svg2vectordrawable s2v; do
-          if [ -x "${ANDROID_LIB_DIR}/npm/node_modules/.bin/${nb}" ]; then
-            ln -sf "${ANDROID_LIB_DIR}/npm/node_modules/.bin/${nb}" "${BIN_DIR}/${nb}"
-          fi
-        done
-      ) &
-      ANDROID_PIDS+=($!)
-    fi
-  fi
-
-  for pid in "${ANDROID_PIDS[@]}"; do
+  for pid in "${ANDROID_PIDS[@]}" "${ANDROID_BG_PIDS[@]}"; do
     wait "$pid" || true
   done
 
