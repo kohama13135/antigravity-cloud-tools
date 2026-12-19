@@ -15,6 +15,7 @@ export PATH="$HOME/.local/bin:$PATH"
 - Pin a release tag: `... | bash -s -- --core --ref v0.1.0`
 - Also install the agent skill (`~/.agents/skills/cloud-token-tools/SKILL.md`): add `--with-skill`
 - Also install [`agy-fast`](https://github.com/INK-Q/agy-fast) MCP accelerator plugin (`~/.gemini/config/plugins/agy-fast`, requires Node.js >= 20): add `--with-agy-fast`
+- Also install Android/Kotlin UI & lint CLI tools (`ktlint`, `resvg`, `oxipng`): add `--with-android`
 - Fallback when `curl` piping is restricted:
   ```bash
   git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools

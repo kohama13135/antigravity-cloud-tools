@@ -4,7 +4,7 @@ set -euo pipefail
 # Universal fast installer for Cloud Antigravity, Gemini Task, and Google AI Studio Build (Linux x86_64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
-#   bash install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--with-agy-fast] [--ref <branch|tag>]
+#   bash install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--with-agy-fast] [--with-android] [--ref <branch|tag>]
 #   bash install.sh --only rg,fd,duckdb
 #   bash install.sh --check
 # Optional env vars:
@@ -29,6 +29,7 @@ FORCE=0
 CHECK_ONLY=0
 WITH_SKILL=0
 WITH_AGY_FAST=0
+WITH_ANDROID=0
 VERBOSE=0
 ONLY_TOOLS=""
 ONLY_SET=0
@@ -45,6 +46,7 @@ while [ $# -gt 0 ]; do
     --check)         CHECK_ONLY=1 ;;
     --with-skill)    WITH_SKILL=1 ;;
     --with-agy-fast) WITH_AGY_FAST=1 ;;
+    --with-android)  WITH_ANDROID=1 ;;
     -v|--verbose)    VERBOSE=1 ;;
     --ref)
       shift
@@ -65,7 +67,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--with-agy-fast] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--with-agy-fast] [--with-android] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
   esac
@@ -79,7 +81,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta ktlint; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
@@ -134,7 +136,7 @@ link_system_bin() {
   return $((linked == 0 ? 1 : 0))
 }
 
-if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ "$WITH_SKILL" -eq 0 ] && [ "$WITH_AGY_FAST" -eq 0 ] && [ -x "${BIN_DIR}/peek-data" ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
+if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ "$WITH_SKILL" -eq 0 ] && [ "$WITH_AGY_FAST" -eq 0 ] && [ "$WITH_ANDROID" -eq 0 ] && [ -x "${BIN_DIR}/peek-data" ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
   PREV_MODE="$(cat "${BIN_DIR}/.installed-mode" 2>/dev/null || true)"
   if [ "$(mode_rank "$PREV_MODE")" -ge "$(mode_rank "$MODE")" ] && [ "$(mode_rank "$MODE")" -gt 0 ]; then
     if [ "$PREV_MODE" != "slim" ] || [ "$MODE" = "slim" ]; then
@@ -487,12 +489,12 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    taplo       "tamasfe/taplo"            'taplo-linux-x86_64\.gz$'                             "taplo"
   spawn_if full    shfmt       "mvdan/sh"                 'shfmt_.*_linux_amd64$'                               "shfmt"
   spawn_if full    qsv         "dathere/qsv"              'qsv-.*-x86_64-unknown-linux-musl\.zip$'              "qsv"
-  spawn_if full    hadolint    "hadolint/hadolint"        '^hadolint-Linux-x86_64$'                             "hadolint"
+  spawn_if full    hadolint    "hadolint/hadolint"        '^hadolint-linux-x86_64$'                             "hadolint"
   spawn_if full    gitleaks    "gitleaks/gitleaks"        'gitleaks_.*_linux_x64\.tar\.gz$'
   spawn_if full    osv-scanner "google/osv-scanner"       '^osv-scanner_linux_amd64$'                           "osv-scanner"
   spawn_if full    hl          "pamburus/hl"              'hl-linux-x86_64-musl\.tar\.gz$'
   spawn_if full    hyperfine   "sharkdp/hyperfine"        'hyperfine-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    code2prompt "mufeedvh/code2prompt"     'code2prompt-.*-x86_64-unknown-linux-gnu\.tar\.gz$'
+  spawn_if full    code2prompt "mufeedvh/code2prompt"     '^code2prompt-x86_64-unknown-linux-gnu$'              "code2prompt"
   spawn_if full    delta       "dandavison/delta"         'delta-.*-x86_64-unknown-linux-musl\.tar\.gz$'
 
   for pid in "${PIDS[@]}"; do
@@ -526,6 +528,13 @@ if [ "$WITH_AGY_FAST" -eq 1 ]; then
       echo "WARN: failed to install agy-fast from INK-Q/agy-fast" >&2
     fi
   fi
+fi
+
+# Optional: install Android/Kotlin modern CLI tools (ktlint, resvg, oxipng)
+if [ "$WITH_ANDROID" -eq 1 ]; then
+  install_bin ktlint "pinterest/ktlint" '^ktlint$' "ktlint"
+  install_bin resvg  "linebender/resvg" '^resvg-linux-x86_64\.tar\.gz$'
+  install_bin oxipng "oxipng/oxipng"    'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$'
 fi
 
 # Auto-symlink into /usr/local/bin when writable (e.g. root in AI Studio Build / containers)

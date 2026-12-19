@@ -23,6 +23,7 @@ export PATH="$HOME/.local/bin:$PATH"
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - Optional Google Antigravity MCP accelerator plugin ([`agy-fast`](https://github.com/INK-Q/agy-fast), requires Node.js >= 20): add `-s -- --with-agy-fast`
+- Optional Android/Kotlin UI & lint CLI tools (`ktlint`, `resvg`, `oxipng`): add `-s -- --with-android`
 - Mode selection:
   - Single-file inspection (CSV/JSON/PDF/Word/PPTX/logs): use `--minimal` (~1-2s, all custom helpers + `uv` + `rtk`)
   - Fast repo search & overview without heavy tools: use `--slim` (all custom helpers + `rtk`, `rg`, `fd`, `tokei`, `eza`)
