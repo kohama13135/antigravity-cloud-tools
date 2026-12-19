@@ -166,6 +166,24 @@ for rc in "${HOME}/.bashrc" "${HOME}/.profile" "${HOME}/.zshrc"; do
   fi
 done
 
+# Start optional agy-fast install in background to overlap with bundle/tool downloads
+AGY_FAST_PID=""
+if [ "$WITH_AGY_FAST" -eq 1 ]; then
+  if [ -f "${AGY_FAST_DIR}/plugin.json" ] && [ "$FORCE" -eq 0 ]; then
+    echo "agy-fast already installed at ${AGY_FAST_DIR}"
+  elif ! command -v node >/dev/null 2>&1; then
+    echo "WARN: skipping agy-fast (Node.js >= 20 is required)" >&2
+  else
+    AGY_NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
+    if [ "${AGY_NODE_MAJOR:-0}" -lt 20 ]; then
+      echo "WARN: skipping agy-fast (Node.js >= 20 required, found v$(node -v 2>/dev/null || echo unknown))" >&2
+    else
+      (fetch "https://raw.githubusercontent.com/INK-Q/agy-fast/main/install.sh" | sh) &
+      AGY_FAST_PID=$!
+    fi
+  fi
+fi
+
 # Locate repo root (local clone or fetch tarball when piped)
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -505,6 +523,7 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    yek         "bodo-run/yek"             'yek-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    snip        "edouard-claude/snip"      'snip_.*_linux_amd64\.tar\.gz$'
   spawn_if full    xerj        "xerj-org/xerj"            'xerj-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    ktlint      "pinterest/ktlint"         '^ktlint$'                                          "ktlint"
 
   for pid in "${PIDS[@]}"; do
     wait "$pid" || true
@@ -521,29 +540,27 @@ if [ "$ONLY_SET" -eq 0 ]; then
   printf '%s\n' "$MODE" > "${BIN_DIR}/.installed-mode"
 fi
 
-# Optional: install agy-fast MCP accelerator plugin for Google Antigravity (requires Node.js >= 20)
-if [ "$WITH_AGY_FAST" -eq 1 ]; then
-  if [ -f "${AGY_FAST_DIR}/plugin.json" ] && [ "$FORCE" -eq 0 ]; then
-    echo "agy-fast already installed at ${AGY_FAST_DIR}"
-  elif ! command -v node >/dev/null 2>&1; then
-    echo "WARN: skipping agy-fast (Node.js >= 20 is required)" >&2
-  else
-    AGY_NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
-    if [ "${AGY_NODE_MAJOR:-0}" -lt 20 ]; then
-      echo "WARN: skipping agy-fast (Node.js >= 20 required, found v$(node -v 2>/dev/null || echo unknown))" >&2
-    elif fetch "https://raw.githubusercontent.com/INK-Q/agy-fast/main/install.sh" | sh; then
-      echo "agy-fast installed to ${AGY_FAST_DIR}"
-    else
-      echo "WARN: failed to install agy-fast from INK-Q/agy-fast" >&2
-    fi
-  fi
+# Optional: install Android/Kotlin modern CLI tools in parallel (skipped if already present from bundle)
+if [ "$WITH_ANDROID" -eq 1 ]; then
+  ANDROID_PIDS=()
+  install_bin ktlint "pinterest/ktlint" '^ktlint$' "ktlint" &
+  ANDROID_PIDS+=($!)
+  install_bin resvg  "linebender/resvg" '^resvg-linux-x86_64\.tar\.gz$' &
+  ANDROID_PIDS+=($!)
+  install_bin oxipng "oxipng/oxipng"    'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$' &
+  ANDROID_PIDS+=($!)
+  for pid in "${ANDROID_PIDS[@]}"; do
+    wait "$pid" || true
+  done
 fi
 
-# Optional: install Android/Kotlin modern CLI tools (ktlint, resvg, oxipng)
-if [ "$WITH_ANDROID" -eq 1 ]; then
-  install_bin ktlint "pinterest/ktlint" '^ktlint$' "ktlint"
-  install_bin resvg  "linebender/resvg" '^resvg-linux-x86_64\.tar\.gz$'
-  install_bin oxipng "oxipng/oxipng"    'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+# Wait for background agy-fast install if started earlier
+if [ -n "${AGY_FAST_PID:-}" ]; then
+  if wait "$AGY_FAST_PID"; then
+    echo "agy-fast installed to ${AGY_FAST_DIR}"
+  else
+    echo "WARN: failed to install agy-fast from INK-Q/agy-fast" >&2
+  fi
 fi
 
 # Auto-symlink into /usr/local/bin when writable (e.g. root in AI Studio Build / containers)
