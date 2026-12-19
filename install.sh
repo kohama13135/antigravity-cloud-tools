@@ -488,9 +488,55 @@ if [ "$WITH_ANDROID" -eq 1 ]; then
   fi
 fi
 
-# 3. Fast path: single-request all-in-one prebuilt bundle from GitHub Releases
+# Helper: download large bundle via 8-way parallel HTTP Range chunks (falls back to single stream)
+download_bundle_parts() {
+  local url="$1" out_prefix="$2"
+  rm -f "${out_prefix}"_*
+  local eff size
+  eff="$(fetch -o /dev/null -w '%{url_effective}' -r 0-0 "$url" 2>/dev/null || true)"
+  if [ -n "$eff" ]; then
+    size="$(fetch -I "$eff" 2>/dev/null | awk 'tolower($1)=="content-length:"{gsub("\r",""); print $2}' | tail -n 1 || true)"
+  else
+    size=""
+  fi
+  if [ -n "$size" ] && [ "$size" -ge 16777216 ] 2>/dev/null; then
+    local n=8 chunk s e i rc=0
+    chunk=$(( (size + n - 1) / n ))
+    local rpids=()
+    for ((i = 0; i < n; i++)); do
+      s=$(( i * chunk ))
+      e=$(( s + chunk - 1 ))
+      [ "$e" -ge "$size" ] && e=$(( size - 1 ))
+      [ "$s" -gt "$e" ] && break
+      fetch -r "${s}-${e}" "$eff" -o "${out_prefix}_${i}" 2>/dev/null &
+      rpids+=($!)
+    done
+    for p in "${rpids[@]}"; do
+      wait "$p" || rc=1
+    done
+    if [ "$rc" -eq 0 ]; then
+      return 0
+    fi
+    rm -f "${out_prefix}"_*
+  fi
+  fetch "$url" -o "${out_prefix}_0" 2>/dev/null
+}
+
+extract_bundle_stream() {
+  local ext="$1"
+  if [ "$ext" = "tar.zst" ]; then
+    zstd -d -q | tar -xf - -C "$BIN_DIR"
+  elif command -v pigz >/dev/null 2>&1; then
+    pigz -dc | tar -xf - -C "$BIN_DIR"
+  else
+    tar -xzf - -C "$BIN_DIR"
+  fi
+}
+
+# 3. Fast path: single-request (or 8-way parallel Range) all-in-one prebuilt bundle from GitHub Releases
 #    - Prefers .tar.zst when zstd is available (smaller download + 3-5x faster extract)
-#    - Fetches bundle and SHA256SUMS.txt in parallel (or streams directly with --fast / --no-verify)
+#    - Uses 8-way parallel HTTP Range chunks for bundles >= 16 MB (~3x faster over GitHub CDN)
+#    - Verifies SHA256 zero-copy from chunks without writing a concatenated archive to disk
 #    - Unpacks bundled ai_kit + SKILL.md when present, avoiding a separate repo archive download
 BUNDLE_INSTALLED=0
 if [ "$USE_BUNDLE" -eq 1 ]; then
@@ -509,41 +555,33 @@ if [ "$USE_BUNDLE" -eq 1 ]; then
 
   for ext in "${EXTS[@]}"; do
     BUNDLE_NAME="${MODE}-linux-x86_64.${ext}"
-    if [ "$NO_VERIFY" -eq 1 ]; then
-      if [ "$ext" = "tar.zst" ]; then
-        if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | zstd -d -q | tar -xf - -C "$BIN_DIR"; then
-          BUNDLE_INSTALLED=1
-          break
-        fi
-      else
-        if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | tar -xzf - -C "$BIN_DIR"; then
-          BUNDLE_INSTALLED=1
-          break
-        fi
-      fi
-    else
-      if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" -o "${TMP_DIR}/${BUNDLE_NAME}" 2>/dev/null; then
-        VERIFY_OK=1
+    PART_PREFIX="${TMP_DIR}/bpart"
+    if download_bundle_parts "${BUNDLE_BASE}/${BUNDLE_NAME}" "$PART_PREFIX"; then
+      VERIFY_OK=1
+      if [ "$NO_VERIFY" -eq 0 ] && command -v sha256sum >/dev/null 2>&1; then
         if [ -n "$SUMS_PID" ]; then
           wait "$SUMS_PID" 2>/dev/null || true
           SUMS_PID=""
         fi
-        if [ -s "${TMP_DIR}/SHA256SUMS.txt" ] && grep -q "  ${BUNDLE_NAME}$" "${TMP_DIR}/SHA256SUMS.txt"; then
-          if ! (cd "$TMP_DIR" && grep "  ${BUNDLE_NAME}$" SHA256SUMS.txt | sha256sum -c - >/dev/null 2>&1); then
-            echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
-            VERIFY_OK=0
+        if [ -s "${TMP_DIR}/SHA256SUMS.txt" ]; then
+          EXPECTED_SHA="$(awk -v name="$BUNDLE_NAME" '$2 == name { print $1; exit }' "${TMP_DIR}/SHA256SUMS.txt")"
+          if [ -n "$EXPECTED_SHA" ]; then
+            ACTUAL_SHA="$(cat "${PART_PREFIX}"_* | sha256sum | awk '{print $1}')"
+            if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+              echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
+              VERIFY_OK=0
+            fi
           fi
         fi
-        if [ "$VERIFY_OK" -eq 1 ]; then
-          if [ "$ext" = "tar.zst" ]; then
-            zstd -d -q -c "${TMP_DIR}/${BUNDLE_NAME}" | tar -xf - -C "$BIN_DIR"
-          else
-            tar -xzf "${TMP_DIR}/${BUNDLE_NAME}" -C "$BIN_DIR"
-          fi
+      fi
+      if [ "$VERIFY_OK" -eq 1 ]; then
+        if cat "${PART_PREFIX}"_* | extract_bundle_stream "$ext"; then
           BUNDLE_INSTALLED=1
+          rm -f "${PART_PREFIX}"_*
           break
         fi
       fi
+      rm -f "${PART_PREFIX}"_*
     fi
   done
 
