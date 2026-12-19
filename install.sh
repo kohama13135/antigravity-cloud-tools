@@ -467,63 +467,64 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
     fi
   }
 
-  # Slim tier (ultra-light search & repo exploration; also included in core/full)
-  spawn_if slim    rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if slim    rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if slim    fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if slim    tokei    "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
-  spawn_if slim    eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
+  # Heavy / large binaries first (LPT scheduling reduces tail latency in parallel downloads)
+  spawn_if full    duckdb      "duckdb/duckdb"            'duckdb[-_]cli-linux-amd64\.tar\.gz$'               "duckdb"
+  spawn_if full    osv-scanner "google/osv-scanner"       '^osv-scanner_linux_amd64$'                           "osv-scanner"
+  spawn_if full    qsv         "dathere/qsv"              'qsv-.*-x86_64-unknown-linux-musl\.zip$'              "qsv"
+  spawn_if full    ktlint      "pinterest/ktlint"         '^ktlint$'                                          "ktlint"
+  spawn_if full    xerj        "xerj-org/xerj"            'xerj-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    biome       "biomejs/biome"            '^biome-linux-x64-musl$'                            "biome"
+  spawn_if core    gh          "cli/cli"                  'gh_.*_linux_amd64\.tar\.gz$'
+  spawn_if core    ast-grep    "ast-grep/ast-grep"        'app-x86_64-unknown-linux-gnu\.zip$'                "ast-grep"
+  spawn_if core    ruff        "astral-sh/ruff"           'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if core    difft       "Wilfred/difftastic"       'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if minimal uv          "astral-sh/uv"             'uv-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if slim    tokei       "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
+  spawn_if full    rga         "phiresky/ripgrep-all"     'ripgrep_all-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    code2prompt "mufeedvh/code2prompt"     '^code2prompt-x86_64-unknown-linux-gnu$'              "code2prompt"
+  spawn_if full    hadolint    "hadolint/hadolint"        '^hadolint-linux-x86_64$'                             "hadolint"
+  spawn_if full    ty          "astral-sh/ty"             'ty-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    gitleaks    "gitleaks/gitleaks"        'gitleaks_.*_linux_x64\.tar\.gz$'
+  spawn_if full    hl          "pamburus/hl"              'hl-linux-x86_64-musl\.tar\.gz$'
+  spawn_if full    hurl        "Orange-OpenSource/hurl"   'hurl-.*-x86_64-unknown-linux-gnu\.tar\.gz$'
+  spawn_if full    yek         "bodo-run/yek"             'yek-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    snip        "edouard-claude/snip"      'snip_.*_linux_amd64\.tar\.gz$'
 
-  # Minimal tier
-  spawn_if minimal uv       "astral-sh/uv"          'uv-x86_64-unknown-linux-musl\.tar\.gz$'
+  # Slim tier (ultra-light search & repo exploration; also included in core/full)
+  spawn_if slim    rtk         "rtk-ai/rtk"               'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if slim    rg          "BurntSushi/ripgrep"       'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if slim    fd          "sharkdp/fd"               'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if slim    eza         "eza-community/eza"        'eza_x86_64-unknown-linux-musl\.tar\.gz$'
+
   if [ "$MODE" = "minimal" ]; then
-    spawn_if minimal rtk    "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+    spawn_if minimal rtk       "rtk-ai/rtk"               'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
   fi
 
-  # Core tier
-  spawn_if core    sd         "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if core    jq         "jqlang/jq"             '^jq-linux-amd64$'                                  "jq"
-  spawn_if core    yq         "mikefarah/yq"          'yq_linux_amd64$'                                   "yq"
-  spawn_if core    gh         "cli/cli"               'gh_.*_linux_amd64\.tar\.gz$'
-  spawn_if core    shellcheck "koalaman/shellcheck"   'shellcheck-.*\.linux\.x86_64\.tar\.xz$'
-  spawn_if core    scc        "boyter/scc"            'scc_Linux_x86_64\.tar\.gz$'
-  spawn_if core    mdq        "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
-  spawn_if core    htmlq      "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
-  spawn_if core    difft      "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if core    ast-grep   "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'                "ast-grep"
-  spawn_if core    ruff       "astral-sh/ruff"        'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
+  # Core tier (remaining fast/small binaries)
+  spawn_if core    shellcheck  "koalaman/shellcheck"      'shellcheck-.*\.linux\.x86_64\.tar\.xz$'
+  spawn_if core    scc         "boyter/scc"               'scc_Linux_x86_64\.tar\.gz$'
+  spawn_if core    yq          "mikefarah/yq"             'yq_linux_amd64$'                                   "yq"
+  spawn_if core    jq          "jqlang/jq"                '^jq-linux-amd64$'                                  "jq"
+  spawn_if core    sd          "chmln/sd"                 'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if core    mdq         "yshavit/mdq"              'mdq-linux-x64-musl\.tar\.gz$'
+  spawn_if core    htmlq       "mgdm/htmlq"               'htmlq-x86_64-linux\.tar\.gz$'
 
-  # Full tier
-  spawn_if full    dasel      "TomWright/dasel"       'dasel_linux_amd64$'                                "dasel"
-  spawn_if full    ruplacer   "your-tools/ruplacer"   'ruplacer-.*x86_64-unknown-linux-gnu\.tar\.xz$'
-  spawn_if full    f2         "ayoisaiah/f2"          'f2_.*_linux_amd64\.tar\.gz$'
-  spawn_if full    lychee     "lycheeverse/lychee"    'lychee-.*x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    duckdb     "duckdb/duckdb"         'duckdb[-_]cli-linux-amd64\.tar\.gz$'               "duckdb"
-  spawn_if full    just       "casey/just"            'just-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    mlr        "johnkerl/miller"       'miller-.*-linux-amd64\.tar\.gz$'
-  spawn_if full    biome      "biomejs/biome"         '^biome-linux-x64-musl$'                            "biome"
-  spawn_if full    ty         "astral-sh/ty"          'ty-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    xh         "ducaale/xh"            'xh-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    hurl       "Orange-OpenSource/hurl" 'hurl-.*-x86_64-unknown-linux-gnu\.tar\.gz$'
+  # Full tier (remaining fast/small binaries)
+  spawn_if full    mlr         "johnkerl/miller"          'miller-.*-linux-amd64\.tar\.gz$'
+  spawn_if full    dasel       "TomWright/dasel"          'dasel_linux_amd64$'                                "dasel"
+  spawn_if full    lychee      "lycheeverse/lychee"       'lychee-.*x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    ruplacer    "your-tools/ruplacer"      'ruplacer-.*x86_64-unknown-linux-gnu\.tar\.xz$'
+  spawn_if full    f2          "ayoisaiah/f2"             'f2_.*_linux_amd64\.tar\.gz$'
+  spawn_if full    just        "casey/just"               'just-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    xh          "ducaale/xh"               'xh-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    oxipng      "oxipng/oxipng"            'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    resvg       "linebender/resvg"         '^resvg-linux-x86_64\.tar\.gz$'
   spawn_if full    gron        "tomnomnom/gron"           'gron-linux-amd64-.*\.tgz$'
-  spawn_if full    rga         "phiresky/ripgrep-all"     'ripgrep_all-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    actionlint  "rhysd/actionlint"         'actionlint_.*_linux_amd64\.tar\.gz$'
   spawn_if full    taplo       "tamasfe/taplo"            'taplo-linux-x86_64\.gz$'                             "taplo"
   spawn_if full    shfmt       "mvdan/sh"                 'shfmt_.*_linux_amd64$'                               "shfmt"
-  spawn_if full    qsv         "dathere/qsv"              'qsv-.*-x86_64-unknown-linux-musl\.zip$'              "qsv"
-  spawn_if full    hadolint    "hadolint/hadolint"        '^hadolint-linux-x86_64$'                             "hadolint"
-  spawn_if full    gitleaks    "gitleaks/gitleaks"        'gitleaks_.*_linux_x64\.tar\.gz$'
-  spawn_if full    osv-scanner "google/osv-scanner"       '^osv-scanner_linux_amd64$'                           "osv-scanner"
-  spawn_if full    hl          "pamburus/hl"              'hl-linux-x86_64-musl\.tar\.gz$'
   spawn_if full    hyperfine   "sharkdp/hyperfine"        'hyperfine-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    code2prompt "mufeedvh/code2prompt"     '^code2prompt-x86_64-unknown-linux-gnu$'              "code2prompt"
   spawn_if full    delta       "dandavison/delta"         'delta-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    yek         "bodo-run/yek"             'yek-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    snip        "edouard-claude/snip"      'snip_.*_linux_amd64\.tar\.gz$'
-  spawn_if full    xerj        "xerj-org/xerj"            'xerj-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    ktlint      "pinterest/ktlint"         '^ktlint$'                                          "ktlint"
 
   for pid in "${PIDS[@]}"; do
     wait "$pid" || true
