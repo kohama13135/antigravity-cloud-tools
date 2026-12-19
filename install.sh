@@ -4,12 +4,13 @@ set -euo pipefail
 # Universal fast installer for Cloud Antigravity, Gemini Task, and Google AI Studio Build (Linux x86_64)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
-#   bash install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>]
+#   bash install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--with-agy-fast] [--ref <branch|tag>]
 #   bash install.sh --only rg,fd,duckdb
 #   bash install.sh --check
 # Optional env vars:
 #   BIN_DIR          Target bin directory (default: $HOME/.local/bin)
 #   SKILL_DIR        Target skill directory for --with-skill (default: $HOME/.agents/skills/cloud-token-tools)
+#   AGY_FAST_DIR     Target plugin directory for --with-agy-fast (default: $HOME/.gemini/config/plugins/agy-fast)
 #   REF              Git branch or tag to fetch when piped (default: main)
 #   CURL_USER_AGENT  Custom User-Agent header for all HTTP requests
 #   GITHUB_TOKEN     Optional token to avoid GitHub API rate limits
@@ -20,28 +21,31 @@ BUNDLE_TAG="bundles-latest"
 BIN_DIR="${BIN_DIR:-${HOME}/.local/bin}"
 LIB_DIR="${HOME}/.local/lib/ai-kit"
 SKILL_DIR="${SKILL_DIR:-${HOME}/.agents/skills/cloud-token-tools}"
+AGY_FAST_DIR="${AGY_FAST_DIR:-${HOME}/.gemini/config/plugins/agy-fast}"
 MODE="core"
 USE_BUNDLE=1
 NO_VERIFY=0
 FORCE=0
 CHECK_ONLY=0
 WITH_SKILL=0
+WITH_AGY_FAST=0
 VERBOSE=0
 ONLY_TOOLS=""
 ONLY_SET=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --minimal)    MODE="minimal" ;;
-    --slim)       MODE="slim" ;;
-    --core)       MODE="core" ;;
-    --full)       MODE="full" ;;
+    --minimal)       MODE="minimal" ;;
+    --slim)          MODE="slim" ;;
+    --core)          MODE="core" ;;
+    --full)          MODE="full" ;;
     --fast|--no-verify) NO_VERIFY=1 ;;
-    --no-bundle)  USE_BUNDLE=0 ;;
-    --force)      FORCE=1 ;;
-    --check)      CHECK_ONLY=1 ;;
-    --with-skill) WITH_SKILL=1 ;;
-    -v|--verbose) VERBOSE=1 ;;
+    --no-bundle)     USE_BUNDLE=0 ;;
+    --force)         FORCE=1 ;;
+    --check)         CHECK_ONLY=1 ;;
+    --with-skill)    WITH_SKILL=1 ;;
+    --with-agy-fast) WITH_AGY_FAST=1 ;;
+    -v|--verbose)    VERBOSE=1 ;;
     --ref)
       shift
       REF="${1:-main}"
@@ -61,7 +65,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --slim | --core | --full] [--fast | --no-verify] [--no-bundle] [--force] [--with-skill] [--with-agy-fast] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
   esac
@@ -75,13 +79,18 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
       printf "MISS\t%-14s\t-\n" "$c"
     fi
   done
+  if [ -f "${AGY_FAST_DIR}/plugin.json" ]; then
+    printf "OK\t%-14s\t%s\n" "agy-fast" "$AGY_FAST_DIR"
+  else
+    printf "MISS\t%-14s\t-\n" "agy-fast"
+  fi
   exit 0
 fi
 
@@ -125,7 +134,7 @@ link_system_bin() {
   return $((linked == 0 ? 1 : 0))
 }
 
-if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ "$WITH_SKILL" -eq 0 ] && [ -x "${BIN_DIR}/peek-data" ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
+if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ "$WITH_SKILL" -eq 0 ] && [ "$WITH_AGY_FAST" -eq 0 ] && [ -x "${BIN_DIR}/peek-data" ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
   PREV_MODE="$(cat "${BIN_DIR}/.installed-mode" 2>/dev/null || true)"
   if [ "$(mode_rank "$PREV_MODE")" -ge "$(mode_rank "$MODE")" ] && [ "$(mode_rank "$MODE")" -gt 0 ]; then
     if [ "$PREV_MODE" != "slim" ] || [ "$MODE" = "slim" ]; then
@@ -291,6 +300,9 @@ install_bin() {
       ;;
     *.tar.xz)
       fetch "$url" | tar -xJ -C "$work"
+      ;;
+    *.gz)
+      fetch "$url" | gzip -d > "${work}/${bin_name}"
       ;;
     *.zip)
       fetch "$url" -o "${work}/pkg.zip"
@@ -467,8 +479,21 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    ty         "astral-sh/ty"          'ty-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    xh         "ducaale/xh"            'xh-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    hurl       "Orange-OpenSource/hurl" 'hurl-.*-x86_64-unknown-linux-gnu\.tar\.gz$'
-  spawn_if full    oxipng     "oxipng/oxipng"         'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    resvg      "linebender/resvg"      '^resvg-linux-x86_64\.tar\.gz$'
+  spawn_if full    oxipng      "oxipng/oxipng"            'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    resvg       "linebender/resvg"         '^resvg-linux-x86_64\.tar\.gz$'
+  spawn_if full    gron        "tomnomnom/gron"           'gron-linux-amd64-.*\.tgz$'
+  spawn_if full    rga         "phiresky/ripgrep-all"     'ripgrep_all-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    actionlint  "rhysd/actionlint"         'actionlint_.*_linux_amd64\.tar\.gz$'
+  spawn_if full    taplo       "tamasfe/taplo"            'taplo-linux-x86_64\.gz$'                             "taplo"
+  spawn_if full    shfmt       "mvdan/sh"                 'shfmt_.*_linux_amd64$'                               "shfmt"
+  spawn_if full    qsv         "dathere/qsv"              'qsv-.*-x86_64-unknown-linux-musl\.zip$'              "qsv"
+  spawn_if full    hadolint    "hadolint/hadolint"        '^hadolint-Linux-x86_64$'                             "hadolint"
+  spawn_if full    gitleaks    "gitleaks/gitleaks"        'gitleaks_.*_linux_x64\.tar\.gz$'
+  spawn_if full    osv-scanner "google/osv-scanner"       '^osv-scanner_linux_amd64$'                           "osv-scanner"
+  spawn_if full    hl          "pamburus/hl"              'hl-linux-x86_64-musl\.tar\.gz$'
+  spawn_if full    hyperfine   "sharkdp/hyperfine"        'hyperfine-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    code2prompt "mufeedvh/code2prompt"     'code2prompt-.*-x86_64-unknown-linux-gnu\.tar\.gz$'
+  spawn_if full    delta       "dandavison/delta"         'delta-.*-x86_64-unknown-linux-musl\.tar\.gz$'
 
   for pid in "${PIDS[@]}"; do
     wait "$pid" || true
@@ -483,6 +508,24 @@ fi
 # Record installed tier for idempotent re-runs
 if [ "$ONLY_SET" -eq 0 ]; then
   printf '%s\n' "$MODE" > "${BIN_DIR}/.installed-mode"
+fi
+
+# Optional: install agy-fast MCP accelerator plugin for Google Antigravity (requires Node.js >= 20)
+if [ "$WITH_AGY_FAST" -eq 1 ]; then
+  if [ -f "${AGY_FAST_DIR}/plugin.json" ] && [ "$FORCE" -eq 0 ]; then
+    echo "agy-fast already installed at ${AGY_FAST_DIR}"
+  elif ! command -v node >/dev/null 2>&1; then
+    echo "WARN: skipping agy-fast (Node.js >= 20 is required)" >&2
+  else
+    AGY_NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
+    if [ "${AGY_NODE_MAJOR:-0}" -lt 20 ]; then
+      echo "WARN: skipping agy-fast (Node.js >= 20 required, found v$(node -v 2>/dev/null || echo unknown))" >&2
+    elif fetch "https://raw.githubusercontent.com/INK-Q/agy-fast/main/install.sh" | sh; then
+      echo "agy-fast installed to ${AGY_FAST_DIR}"
+    else
+      echo "WARN: failed to install agy-fast from INK-Q/agy-fast" >&2
+    fi
+  fi
 fi
 
 # Auto-symlink into /usr/local/bin when writable (e.g. root in AI Studio Build / containers)

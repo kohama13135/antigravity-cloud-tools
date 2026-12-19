@@ -14,6 +14,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 - Pin a release tag: `... | bash -s -- --core --ref v0.1.0`
 - Also install the agent skill (`~/.agents/skills/cloud-token-tools/SKILL.md`): add `--with-skill`
+- Also install [`agy-fast`](https://github.com/INK-Q/agy-fast) MCP accelerator plugin (`~/.gemini/config/plugins/agy-fast`, requires Node.js >= 20): add `--with-agy-fast`
 - Fallback when `curl` piping is restricted:
   ```bash
   git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
@@ -35,7 +36,7 @@ Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
 | **Core** (default) | `bash install.sh --core` | 13 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `shellcheck`, `tokei`, `scc`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
 | **Slim** | `bash install.sh --slim` | 13 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
 | **Minimal** | `bash install.sh --minimal` | 13 custom commands + `uv`, `rtk` |
-| **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome` |
+| **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome`, `ty`, `xh`, `hurl`, `oxipng`, `resvg`, `gron`, `rga`, `actionlint`, `taplo`, `shfmt`, `qsv`, `hadolint`, `gitleaks`, `osv-scanner`, `hl`, `hyperfine`, `code2prompt`, `delta` |
 | **Selective** | `bash install.sh --only rg,fd,duckdb` | 13 custom commands + specified binaries only |
 
 - Uses single-request all-in-one prebuilt bundles from `bundles-latest` GitHub Release (prefers `.tar.zst` when `zstd` is available, fetches `SHA256SUMS.txt` in parallel, and includes custom helpers to skip the repo archive download). Add `--fast` (`--no-verify`) to stream-extract directly without SHA256 verification. Falls back automatically to parallel upstream downloads.
