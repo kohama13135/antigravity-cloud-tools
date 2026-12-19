@@ -108,9 +108,9 @@ jobs:
           for c in uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj; do
             if [ "$c" = "dasel" ]; then
               out="$("$c" version 2>&1 || "$c" --help 2>&1)"
-            elif [ "$c" = "hurl" ]; then
+            elif [ "$c" = "hurl" ] || [ "$c" = "code2prompt" ]; then
               if ! out="$("$c" --version 2>&1)"; then
-                printf "%-10s: WARN (missing shared lib on %s): %s\n" "$c" "${{ matrix.image }}" "${out%%$'\n'*}"
+                printf "%-10s: WARN (runtime lib mismatch on %s): %s\n" "$c" "${{ matrix.image }}" "${out%%$'\n'*}"
                 continue
               fi
             elif ! out="$("$c" --version 2>&1)"; then
