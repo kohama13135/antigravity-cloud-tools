@@ -76,9 +76,13 @@ done
 
 if [ "$MODE" = "full" ] && [ "$ONLY_SET" -eq 0 ]; then
   WITH_SKILL=1
-  WITH_AGY_FAST=1
-  WITH_ANDROID=1
+  if [ "${SKIP_HOST_EXTRAS:-0}" -eq 0 ]; then
+    WITH_AGY_FAST=1
+    WITH_ANDROID=1
+  fi
 fi
+
+ANDROID_LIB_DIR="${ANDROID_LIB_DIR:-${HOME}/.local/lib/android-tools}"
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
   echo "BIN_DIR=${BIN_DIR}"
@@ -86,18 +90,18 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *":${BIN_DIR}:"*) echo "PATH_STATUS=ok" ;;
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
-  export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ktlint; do
+  export PATH="${BIN_DIR}:${HOME}/.android/cli/bin:${PATH}"
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ktlint ktfmt cwebp dwebp detekt bundletool diffuse jadx maestro svgo svg2vectordrawable android; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
-      printf "OK\t%-14s\t%s\n" "$c" "$loc"
+      printf "OK\t%-18s\t%s\n" "$c" "$loc"
     else
-      printf "MISS\t%-14s\t-\n" "$c"
+      printf "MISS\t%-18s\t-\n" "$c"
     fi
   done
   if [ -f "${AGY_FAST_DIR}/plugin.json" ]; then
-    printf "OK\t%-14s\t%s\n" "agy-fast" "$AGY_FAST_DIR"
+    printf "OK\t%-18s\t%s\n" "agy-fast" "$AGY_FAST_DIR"
   else
-    printf "MISS\t%-14s\t-\n" "agy-fast"
+    printf "MISS\t%-18s\t-\n" "agy-fast"
   fi
   exit 0
 fi
@@ -181,6 +185,17 @@ if [ "$WITH_AGY_FAST" -eq 1 ]; then
       (fetch "https://raw.githubusercontent.com/INK-Q/agy-fast/main/install.sh" | sh) &
       AGY_FAST_PID=$!
     fi
+  fi
+fi
+
+# Start optional official Android CLI install in background to overlap with downloads
+ANDROID_CLI_PID=""
+if [ "$WITH_ANDROID" -eq 1 ]; then
+  if [ "$FORCE" -eq 0 ] && { command -v android >/dev/null 2>&1 || [ -x "${HOME}/.android/cli/bin/android" ]; }; then
+    :
+  else
+    (fetch "https://dl.google.com/android/cli/latest/linux_x86_64/install.sh" | bash >/dev/null 2>&1) &
+    ANDROID_CLI_PID=$!
   fi
 fi
 
@@ -348,6 +363,52 @@ install_bin() {
   fi
 }
 
+# Helper: download an executable uber-JAR into ANDROID_LIB_DIR and create a wrapper in BIN_DIR
+install_jar_tool() {
+  local cmd="$1" repo="$2" pattern="$3"
+  if [ "$FORCE" -eq 0 ] && command -v "$cmd" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ "$FORCE" -eq 1 ] && [ -x "${BIN_DIR}/${cmd}" ] && [ -f "${ANDROID_LIB_DIR}/${cmd}.jar" ]; then
+    return 0
+  fi
+  local url
+  url="$(gh_latest_url "$repo" "$pattern")" || { echo "WARN: failed to resolve ${cmd} (${repo})" >&2; return 0; }
+  mkdir -p "$ANDROID_LIB_DIR"
+  fetch "$url" -o "${ANDROID_LIB_DIR}/${cmd}.jar" || { echo "WARN: failed to download ${cmd}" >&2; return 0; }
+  cat > "${BIN_DIR}/${cmd}" <<EOF
+#!/usr/bin/env bash
+exec java -jar "${ANDROID_LIB_DIR}/${cmd}.jar" "\$@"
+EOF
+  chmod +x "${BIN_DIR}/${cmd}"
+}
+
+# Helper: download a ZIP tool bundle (bin/ + lib/) into ANDROID_LIB_DIR and symlink its CLI into BIN_DIR
+install_zip_tool() {
+  local cmd="$1" repo="$2" pattern="$3" bin_name="${4:-$1}"
+  if [ "$FORCE" -eq 0 ] && command -v "$cmd" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ "$FORCE" -eq 1 ] && [ -x "${BIN_DIR}/${cmd}" ] && [ -d "${ANDROID_LIB_DIR}/${cmd}" ]; then
+    return 0
+  fi
+  local url dest
+  url="$(gh_latest_url "$repo" "$pattern")" || { echo "WARN: failed to resolve ${cmd} (${repo})" >&2; return 0; }
+  dest="${ANDROID_LIB_DIR}/${cmd}"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  fetch "$url" -o "${TMP_DIR}/${cmd}.zip" || { echo "WARN: failed to download ${cmd}" >&2; return 0; }
+  python3 -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${TMP_DIR}/${cmd}.zip" "$dest"
+  local found
+  found="$(find "$dest" -type f -path "*/bin/${bin_name}" | head -n 1)"
+  if [ -n "$found" ]; then
+    chmod +x "$found"
+    ln -sf "$found" "${BIN_DIR}/${cmd}"
+  else
+    echo "WARN: binary bin/${bin_name} not found in archive for ${cmd}" >&2
+  fi
+}
+
 # 3. Fast path: single-request all-in-one prebuilt bundle from GitHub Releases
 #    - Prefers .tar.zst when zstd is available (smaller download + 3-5x faster extract)
 #    - Fetches bundle and SHA256SUMS.txt in parallel (or streams directly with --fast / --no-verify)
@@ -472,6 +533,9 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    osv-scanner "google/osv-scanner"       '^osv-scanner_linux_amd64$'                           "osv-scanner"
   spawn_if full    qsv         "dathere/qsv"              'qsv-.*-x86_64-unknown-linux-musl\.zip$'              "qsv"
   spawn_if full    ktlint      "pinterest/ktlint"         '^ktlint$'                                          "ktlint"
+  spawn_if full    ktfmt       "facebook/ktfmt"           'ktfmt-linux-x86_64-.*\.tar\.gz$'                   "ktfmt"
+  spawn_if full    cwebp       "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "cwebp"
+  spawn_if full    dwebp       "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "dwebp"
   spawn_if full    xerj        "xerj-org/xerj"            'xerj-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    biome       "biomejs/biome"            '^biome-linux-x64-musl$'                            "biome"
   spawn_if core    gh          "cli/cli"                  'gh_.*_linux_amd64\.tar\.gz$'
@@ -546,13 +610,55 @@ if [ "$WITH_ANDROID" -eq 1 ]; then
   ANDROID_PIDS=()
   install_bin ktlint "pinterest/ktlint" '^ktlint$' "ktlint" &
   ANDROID_PIDS+=($!)
+  install_bin ktfmt  "facebook/ktfmt"   'ktfmt-linux-x86_64-.*\.tar\.gz$' "ktfmt" &
+  ANDROID_PIDS+=($!)
   install_bin resvg  "linebender/resvg" '^resvg-linux-x86_64\.tar\.gz$' &
   ANDROID_PIDS+=($!)
   install_bin oxipng "oxipng/oxipng"    'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$' &
   ANDROID_PIDS+=($!)
+  install_bin cwebp  "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "cwebp" &
+  ANDROID_PIDS+=($!)
+  install_bin dwebp  "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-linux-x86-64.tar.gz" "" "dwebp" &
+  ANDROID_PIDS+=($!)
+
+  # JVM / archive-based Android tools (require Java at runtime)
+  install_jar_tool detekt     "detekt/detekt"          'detekt-cli-.*-all\.jar$' &
+  ANDROID_PIDS+=($!)
+  install_jar_tool bundletool "google/bundletool"      'bundletool-all-.*\.jar$' &
+  ANDROID_PIDS+=($!)
+  install_zip_tool diffuse    "JakeWharton/diffuse"    'diffuse-.*\.zip$' "diffuse" &
+  ANDROID_PIDS+=($!)
+  install_zip_tool jadx       "skylot/jadx"            '^jadx-[0-9].*\.zip$' "jadx" &
+  ANDROID_PIDS+=($!)
+  install_zip_tool maestro    "mobile-dev-inc/Maestro" '^maestro\.zip$' "maestro" &
+  ANDROID_PIDS+=($!)
+
+  # Node-based SVG / VectorDrawable tools (when npm is available)
+  if command -v npm >/dev/null 2>&1; then
+    if [ "$FORCE" -eq 1 ] || ! command -v svgo >/dev/null 2>&1 || ! command -v svg2vectordrawable >/dev/null 2>&1; then
+      (
+        mkdir -p "${ANDROID_LIB_DIR}/npm"
+        npm install --no-audit --no-fund --silent --prefix "${ANDROID_LIB_DIR}/npm" svgo svg2vectordrawable >/dev/null 2>&1
+        for nb in svgo svg2vectordrawable s2v; do
+          if [ -x "${ANDROID_LIB_DIR}/npm/node_modules/.bin/${nb}" ]; then
+            ln -sf "${ANDROID_LIB_DIR}/npm/node_modules/.bin/${nb}" "${BIN_DIR}/${nb}"
+          fi
+        done
+      ) &
+      ANDROID_PIDS+=($!)
+    fi
+  fi
+
   for pid in "${ANDROID_PIDS[@]}"; do
     wait "$pid" || true
   done
+
+  if [ -n "${ANDROID_CLI_PID:-}" ]; then
+    wait "$ANDROID_CLI_PID" || echo "WARN: failed to install official android CLI" >&2
+  fi
+  if [ -x "${HOME}/.android/cli/bin/android" ]; then
+    ln -sf "${HOME}/.android/cli/bin/android" "${BIN_DIR}/android"
+  fi
 fi
 
 # Wait for background agy-fast install if started earlier

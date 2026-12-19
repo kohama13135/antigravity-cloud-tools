@@ -23,7 +23,7 @@ export PATH="$HOME/.local/bin:$PATH"
   export PATH="$HOME/.local/bin:$PATH"
   ```
 - Optional Google Antigravity MCP accelerator plugin ([`agy-fast`](https://github.com/INK-Q/agy-fast), requires Node.js >= 20): add `-s -- --with-agy-fast`
-- Optional Android/Kotlin UI & lint CLI tools (`ktlint`, `resvg`, `oxipng`): add `-s -- --with-android`
+- Optional Android/Kotlin CLI suite (`ktlint`, `ktfmt`, `detekt`, `bundletool`, `diffuse`, `jadx`, `maestro`, `cwebp`/`dwebp`, `resvg`, `oxipng`, `svgo`, `svg2vectordrawable`, `android` CLI): add `-s -- --with-android` (automatically included in `--full`)
 - Mode selection:
   - Single-file inspection (CSV/JSON/PDF/Word/PPTX/logs): use `--minimal` (~1-2s, all custom helpers + `uv` + `rtk`)
   - Fast repo search & overview without heavy tools: use `--slim` (all custom helpers + `rtk`, `rg`, `fd`, `tokei`, `eza`)
@@ -66,7 +66,10 @@ In non-interactive shell executions where `~/.bashrc` is not sourced automatical
 | Pack repo/dir into LLM prompt | `code2prompt` | `code2prompt src/ --tokens` |
 | Python lint / format / type check / dead code | `ruff`, `ty`, `uvx` | `ruff check .`, `ty check`, `uvx skylos .` |
 | HTTP client / API test | `xh`, `hurl` | `xh GET https://httpbin.org/get`, `hurl test.hurl` |
-| PNG optimize / SVG render | `oxipng`, `resvg` | `oxipng -o 4 img.png`, `resvg icon.svg icon.png` |
+| PNG/WebP/SVG & VectorDrawable assets | `oxipng`, `resvg`, `cwebp`, `svgo`, `svg2vectordrawable` | `cwebp -q 80 in.png -o out.webp`, `svgo icon.svg`, `svg2vectordrawable -i icon.svg -o ic.xml` |
+| Kotlin / Android lint & format | `ktlint`, `ktfmt`, `detekt` | `ktlint`, `ktfmt --google-style src/`, `detekt -i src/` |
+| Android APK/AAB inspect & diff | `bundletool`, `diffuse`, `jadx` | `diffuse diff old.apk new.apk`, `bundletool dump manifest --bundle=app.aab` |
+| Android CLI & UI E2E tests | `android`, `maestro` | `android info`, `maestro test flow.yaml` |
 | JS/TS unused exports / clones | `npx` | `npx knip`, `npx jscpd src` |
 
 ## 4. Rules of Thumb
