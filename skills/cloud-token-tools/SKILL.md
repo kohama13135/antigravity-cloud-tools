@@ -29,7 +29,7 @@ export PATH="$HOME/.local/bin:$PATH"
   - Fast repo search & overview without heavy tools: use `--slim` (all custom helpers + `rtk`, `rg`, `fd`, `tokei`, `eza`)
   - Repository exploration, search, or refactoring: use `--core` (uses 1-request all-in-one prebuilt bundle; add `--fast` to stream-extract without SHA256 verification)
   - Specific tools only: use `--only rg,fd,duckdb`
-  - Full suite (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome`, `ty`, `xh`, `hurl`, `oxipng`, `resvg`, `gron`, `rga`, `actionlint`, `taplo`, `shfmt`, `qsv`, `hadolint`, `gitleaks`, `osv-scanner`, `hl`, `hyperfine`, `code2prompt`, `delta`): use `--full`
+  - Full suite (adds `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome`, `ty`, `xh`, `hurl`, `oxipng`, `resvg`, `gron`, `rga`, `actionlint`, `taplo`, `shfmt`, `qsv`, `hadolint`, `gitleaks`, `osv-scanner`, `hl`, `hyperfine`, `code2prompt`, `delta`, `yek`, `snip`, `xerj`): use `--full`
   - Pin a specific tag/branch: add `--ref <tag|branch>`
   - Also install this skill locally: add `--with-skill`
 - In environments requiring a custom HTTP User-Agent (such as Gemini Task VMs), pass `-A "<required-ua>"` to `curl` and export `CURL_USER_AGENT="<required-ua>"` before running `install.sh`.
