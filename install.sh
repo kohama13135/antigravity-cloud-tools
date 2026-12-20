@@ -278,31 +278,43 @@ should_install() {
   esac
 }
 
+RC_FILES_READY=()
 update_shell_profiles() {
   [ "$NO_RC" -eq 0 ] || return 0
   [ "$BIN_DIR" = "${HOME}/.local/bin" ] || return 0
 
-  local updated=0 rc
+  local rc
   for rc in "${HOME}/.bashrc" "${HOME}/.bash_profile" "${HOME}/.profile" "${HOME}/.zshrc"; do
     if [ -f "$rc" ] && [ -w "$rc" ]; then
-      if grep -q 'HOME/.local/bin' "$rc"; then
-        updated=1
-      else
+      if ! grep -q 'HOME/.local/bin' "$rc"; then
         # shellcheck disable=SC2016
         printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
-        updated=1
       fi
+      RC_FILES_READY+=("${rc/#$HOME/\~}")
     fi
   done
 
-  # On Android (antigravity-android / Termux), shell rc files often do not exist yet
-  if [ "$IS_ANDROID" -eq 1 ] && [ "$updated" -eq 0 ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then
+  # On Android (antigravity-android / Termux), ensure both ~/.profile (login) and ~/.bashrc (interactive) exist
+  if [ "$IS_ANDROID" -eq 1 ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then
     for rc in "${HOME}/.profile" "${HOME}/.bashrc"; do
       if [ ! -e "$rc" ]; then
         # shellcheck disable=SC2016
         printf 'export PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
+        RC_FILES_READY+=("${rc/#$HOME/\~}")
       fi
     done
+  fi
+}
+
+find_persisted_rc_files() {
+  local rc found=()
+  for rc in "${HOME}/.bashrc" "${HOME}/.bash_profile" "${HOME}/.profile" "${HOME}/.zshrc"; do
+    if [ -f "$rc" ] && grep -q 'HOME/.local/bin' "$rc" 2>/dev/null; then
+      found+=("${rc/#$HOME/\~}")
+    fi
+  done
+  if [ "${#found[@]}" -gt 0 ]; then
+    printf '%s\n' "${found[*]}"
   fi
 }
 
@@ -315,7 +327,12 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
   if is_on_path "$BIN_DIR"; then
     echo "PATH_STATUS=ok"
   else
-    echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")"
+    PERSISTED_RC="$(find_persisted_rc_files || true)"
+    if [ -n "$PERSISTED_RC" ]; then
+      echo "PATH_STATUS=persisted in ${PERSISTED_RC} (current session: export PATH=\"${BIN_DIR}:\$PATH\")"
+    else
+      echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")"
+    fi
   fi
   if [ -f "${BIN_DIR}/.installed-mode" ]; then
     echo "INSTALLED_MODE=$(tr -d '[:space:]' < "${BIN_DIR}/.installed-mode")"
@@ -457,36 +474,84 @@ fi
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   CANDIDATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  if [ -d "${CANDIDATE}/bin" ] && [ -d "${CANDIDATE}/packages/ai-kit" ]; then
+  if [ -d "${CANDIDATE}/bin" ]; then
     SCRIPT_DIR="$CANDIDATE"
   fi
 fi
 
+# Extract only pure-Python ./.bundle-meta/ai_kit from slim release bundle (no x86_64 binaries installed)
+install_ai_kit_from_bundle_meta() {
+  local meta_dir="${TMP_DIR}/ai_kit_meta"
+  local bundle_base="https://github.com/${REPO}/releases/download/${BUNDLE_TAG}"
+  local exts=("tar.gz")
+  local ext extracted=0
+  if command -v zstd >/dev/null 2>&1; then
+    exts=("tar.zst" "tar.gz")
+  fi
+  mkdir -p "$meta_dir"
+  for ext in "${exts[@]}"; do
+    if [ "$ext" = "tar.zst" ]; then
+      if fetch "${bundle_base}/slim-linux-x86_64.tar.zst" 2>/dev/null | zstd -d -q | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null; then
+        extracted=1
+        break
+      fi
+    else
+      if fetch "${bundle_base}/slim-linux-x86_64.tar.gz" 2>/dev/null | tar -xzf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null; then
+        extracted=1
+        break
+      fi
+    fi
+  done
+  if [ "$extracted" -eq 1 ] && [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
+    rm -rf "${LIB_DIR}/ai_kit"
+    mv "${meta_dir}/.bundle-meta/ai_kit" "${LIB_DIR}/ai_kit"
+    write_ai_kit_wrappers
+    return 0
+  fi
+  return 1
+}
+
 install_custom_from_repo() {
   local src="$1"
-  for f in "${src}/bin/"*; do
-    [ -f "$f" ] || continue
-    local name
-    name="$(basename "$f")"
-    cp "$f" "${BIN_DIR}/${name}"
-    chmod +x "${BIN_DIR}/${name}"
-  done
+  local installed_any=0
+  if [ -d "${src}/bin" ]; then
+    for f in "${src}/bin/"*; do
+      [ -f "$f" ] || continue
+      local name
+      name="$(basename "$f")"
+      cp "$f" "${BIN_DIR}/${name}"
+      chmod +x "${BIN_DIR}/${name}"
+      installed_any=1
+    done
+  fi
 
-  rm -rf "${LIB_DIR}/ai_kit"
-  cp -R "${src}/packages/ai-kit/src/ai_kit" "${LIB_DIR}/ai_kit"
-  write_ai_kit_wrappers
+  if [ -d "${src}/packages/ai-kit/src/ai_kit" ]; then
+    rm -rf "${LIB_DIR}/ai_kit"
+    cp -R "${src}/packages/ai-kit/src/ai_kit" "${LIB_DIR}/ai_kit"
+    write_ai_kit_wrappers
+    installed_any=1
+  elif [ -d "${LIB_DIR}/ai_kit" ]; then
+    write_ai_kit_wrappers
+    installed_any=1
+  elif install_ai_kit_from_bundle_meta; then
+    installed_any=1
+  else
+    echo "INFO: ai_kit source not present in ${REF}; skipped peek-data/diff-struct/fold-log." >&2
+  fi
 
   if [ "$WITH_SKILL" -eq 1 ] && [ -f "${src}/skills/cloud-token-tools/SKILL.md" ]; then
     mkdir -p "$SKILL_DIR"
     cp "${src}/skills/cloud-token-tools/SKILL.md" "${SKILL_DIR}/SKILL.md"
     echo "Skill installed to ${SKILL_DIR}/SKILL.md"
   fi
+  [ "$installed_any" -eq 1 ]
 }
 
 CUSTOM_INSTALLED=0
 if [ -n "$SCRIPT_DIR" ]; then
-  install_custom_from_repo "$SCRIPT_DIR"
-  CUSTOM_INSTALLED=1
+  if install_custom_from_repo "$SCRIPT_DIR"; then
+    CUSTOM_INSTALLED=1
+  fi
 fi
 
 # Zero-dependency asset URL matchers (work with or without Python)
@@ -748,7 +813,9 @@ if [ "$CUSTOM_INSTALLED" -eq 0 ]; then
   if [ "$HAS_PYTHON" -eq 1 ]; then
     mkdir -p "${TMP_DIR}/repo"
     fetch "https://github.com/${REPO}/archive/${REF}.tar.gz" | tar -xz --strip-components=1 -C "${TMP_DIR}/repo"
-    install_custom_from_repo "${TMP_DIR}/repo"
+    if install_custom_from_repo "${TMP_DIR}/repo"; then
+      CUSTOM_INSTALLED=1
+    fi
   else
     if [ "$IS_ANDROID" -eq 1 ]; then
       echo "WARN: python3 not found; skipping Python helpers (bin/* and ai-kit). Install with: pkg install -y python" >&2
@@ -878,7 +945,11 @@ echo "antigravity-cloud-tools (${LABEL}, ${PLATFORM_LABEL}) installed in ${ELAPS
 echo "  BIN_DIR=${BIN_DIR}"
 echo "  LIB_DIR=${LIB_DIR}"
 if ! is_on_path "$BIN_DIR"; then
-  echo "  PATH_HINT=export PATH=\"${BIN_DIR}:\$PATH\""
+  if [ "${#RC_FILES_READY[@]}" -gt 0 ]; then
+    echo "  PATH_PERSISTED=${RC_FILES_READY[*]} (active in new sessions; current session: export PATH=\"${BIN_DIR}:\$PATH\")"
+  else
+    echo "  PATH_HINT=export PATH=\"${BIN_DIR}:\$PATH\""
+  fi
 fi
 if [ -s "${TMP_DIR}/skipped_tools" ]; then
   SKIPPED_LIST="$(sort -u "${TMP_DIR}/skipped_tools" | tr '\n' ' ')"
