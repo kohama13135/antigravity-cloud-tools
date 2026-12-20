@@ -21,6 +21,7 @@ set -euo pipefail
 #   GITHUB_TOKEN     Optional token to avoid GitHub API rate limits
 #   NO_RC            Set to 1 to skip editing shell startup files
 #   NO_PKG           Set to 1 to skip Termux/Android pkg installs
+#   NO_LINK          Set to 1 to skip symlinking commands into Android $PREFIX/bin
 
 REPO="kohama13135/antigravity-cloud-tools"
 REF="${REF:-main}"
@@ -28,6 +29,8 @@ BUNDLE_TAG="${BUNDLE_TAG:-bundles-latest}"
 SKILL_DIR="${SKILL_DIR:-${HOME}/.agents/skills/cloud-token-tools}"
 NO_RC="${NO_RC:-0}"
 NO_PKG="${NO_PKG:-0}"
+NO_LINK="${NO_LINK:-0}"
+ORIG_PATH="${PATH}"
 MODE="core"
 USE_BUNDLE=1
 NO_VERIFY=0
@@ -58,6 +61,7 @@ while [ $# -gt 0 ]; do
       ;;
     --no-bundle)  USE_BUNDLE=0 ;;
     --no-pkg)     NO_PKG=1 ;;
+    --no-link)    NO_LINK=1 ;;
     --force)      FORCE=1 ;;
     --check)      CHECK_ONLY=1 ;;
     --with-skill) WITH_SKILL=1 ;;
@@ -81,7 +85,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--force] [--with-skill] [--no-rc] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--no-link] [--force] [--with-skill] [--no-rc] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
     *)
@@ -318,14 +322,67 @@ find_persisted_rc_files() {
   fi
 }
 
+is_on_orig_path() {
+  case ":${ORIG_PATH}:" in
+    *":${1}:"*) return 0 ;;
+    *)          return 1 ;;
+  esac
+}
+
+# On Android (antigravity-android / Termux), locate writable $PREFIX/bin already on default PATH
+resolve_android_link_dir() {
+  [ "$IS_ANDROID" -eq 1 ] || return 1
+  [ "$NO_LINK" -eq 0 ] || return 1
+  local cand
+  for cand in "${PREFIX:-}/bin" "${HOME}/usr/bin"; do
+    [ -n "$cand" ] || continue
+    cand="${cand%/}"
+    [ "$cand" != "/bin" ] || continue
+    [ "$cand" != "$BIN_DIR" ] || continue
+    if [ -d "$cand" ] && [ -w "$cand" ] && is_on_orig_path "$cand"; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+LINK_BIN_DIR=""
+LINKED_COUNT=0
+link_into_prefix_bin() {
+  LINKED_COUNT=0
+  LINK_BIN_DIR="$(resolve_android_link_dir || true)"
+  [ -n "$LINK_BIN_DIR" ] || return 0
+  local src name target
+  for src in "${BIN_DIR}"/*; do
+    [ -e "$src" ] || continue
+    [ -x "$src" ] || continue
+    name="$(basename "$src")"
+    target="${LINK_BIN_DIR}/${name}"
+    if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+      if ln -s "$src" "$target" 2>/dev/null; then
+        LINKED_COUNT=$((LINKED_COUNT + 1))
+      fi
+    elif [ -L "$target" ] && [ "$(readlink "$target" 2>/dev/null || true)" = "$src" ]; then
+      LINKED_COUNT=$((LINKED_COUNT + 1))
+    fi
+  done
+}
+
 if [ "$CHECK_ONLY" -eq 1 ]; then
   echo "PLATFORM=${PLATFORM_LABEL}"
   echo "BIN_DIR=${BIN_DIR}"
   echo "LIB_DIR=${LIB_DIR}"
   echo "PYTHON=$([ "$HAS_PYTHON" -eq 1 ] && echo "$PYTHON_BIN" || echo "missing")"
   echo "PKG=$([ "$HAS_PKG" -eq 1 ] && echo "available" || echo "unavailable")"
-  if is_on_path "$BIN_DIR"; then
+  CHECK_LINK_DIR="$(resolve_android_link_dir || true)"
+  if [ -n "$CHECK_LINK_DIR" ]; then
+    echo "LINK_BIN_DIR=${CHECK_LINK_DIR}"
+  fi
+  if is_on_orig_path "$BIN_DIR"; then
     echo "PATH_STATUS=ok"
+  elif [ -n "$CHECK_LINK_DIR" ] && [ -L "${CHECK_LINK_DIR}/peek-data" ]; then
+    echo "PATH_STATUS=ok (symlinked into ${CHECK_LINK_DIR})"
   else
     PERSISTED_RC="$(find_persisted_rc_files || true)"
     if [ -n "$PERSISTED_RC" ]; then
@@ -376,8 +433,11 @@ if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ -f "${BIN_DIR}/.installed-mo
     SKILL_OK=0
   fi
   if [ "$EXISTING_RANK" -ge "$TARGET_RANK" ] && [ "$TARGET_RANK" -gt 0 ] && [ "$SKILL_OK" -eq 1 ] && [ -x "${BIN_DIR}/peek-data" ]; then
+    link_into_prefix_bin
     echo "antigravity-cloud-tools (${EXISTING_MODE}) already installed at ${BIN_DIR} (use --force to reinstall)"
-    if ! is_on_path "$BIN_DIR"; then
+    if [ -n "$LINK_BIN_DIR" ] && [ "$LINKED_COUNT" -gt 0 ]; then
+      echo "PATH_LINKS=${LINK_BIN_DIR} (${LINKED_COUNT} linked; ready in new sessions)"
+    elif ! is_on_orig_path "$BIN_DIR"; then
       echo "PATH_HINT: export PATH=\"${BIN_DIR}:\$PATH\""
     fi
     exit 0
@@ -933,6 +993,9 @@ if [ -x "${BIN_DIR}/ast-grep" ]; then
   ln -sf "ast-grep" "${BIN_DIR}/sg"
 fi
 
+# On Android, symlink installed commands into writable $PREFIX/bin (already on default non-login PATH)
+link_into_prefix_bin
+
 # Record installed mode for idempotent fast-skip (only when not using --only and Python helpers installed)
 if [ "$ONLY_SET" -eq 0 ] && [ "$CUSTOM_INSTALLED" -eq 1 ]; then
   printf '%s\n' "$MODE" > "${BIN_DIR}/.installed-mode"
@@ -944,9 +1007,12 @@ LABEL="$MODE"
 echo "antigravity-cloud-tools (${LABEL}, ${PLATFORM_LABEL}) installed in ${ELAPSED}s"
 echo "  BIN_DIR=${BIN_DIR}"
 echo "  LIB_DIR=${LIB_DIR}"
-if ! is_on_path "$BIN_DIR"; then
+if [ -n "$LINK_BIN_DIR" ] && [ "$LINKED_COUNT" -gt 0 ]; then
+  echo "  PATH_LINKS=${LINK_BIN_DIR} (${LINKED_COUNT} linked; ready in new sessions without export PATH)"
+fi
+if ! is_on_orig_path "$BIN_DIR" && { [ -z "$LINK_BIN_DIR" ] || [ "$LINKED_COUNT" -eq 0 ]; }; then
   if [ "${#RC_FILES_READY[@]}" -gt 0 ]; then
-    echo "  PATH_PERSISTED=${RC_FILES_READY[*]} (active in new sessions; current session: export PATH=\"${BIN_DIR}:\$PATH\")"
+    echo "  PATH_PERSISTED=${RC_FILES_READY[*]} (active in interactive sessions; current session: export PATH=\"${BIN_DIR}:\$PATH\")"
   else
     echo "  PATH_HINT=export PATH=\"${BIN_DIR}:\$PATH\""
   fi

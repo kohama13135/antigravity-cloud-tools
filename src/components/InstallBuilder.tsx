@@ -77,6 +77,7 @@ export function InstallBuilder() {
   const [verify, setVerify] = useState(false);
   const [noBundle, setNoBundle] = useState(false);
   const [noPkg, setNoPkg] = useState(false);
+  const [noLink, setNoLink] = useState(false);
   const [force, setForce] = useState(false);
   const [noRc, setNoRc] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -104,8 +105,9 @@ export function InstallBuilder() {
       if (mode === 'ai-studio' && verify) args.push('--verify');
       if (mode !== 'ai-studio' && fast) args.push('--fast');
       if (noBundle) args.push('--no-bundle');
-    } else if (platform === 'android' && noPkg) {
-      args.push('--no-pkg');
+    } else if (platform === 'android') {
+      if (noPkg) args.push('--no-pkg');
+      if (noLink) args.push('--no-link');
     }
     if (force) args.push('--force');
     if (noRc) args.push('--no-rc');
@@ -114,7 +116,7 @@ export function InstallBuilder() {
 
     const urlRef = cleanRef || 'main';
     return `curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/${urlRef}/install.sh | bash -s -- ${args.join(' ')}`;
-  }, [platform, mode, selectedTools, ref, withSkill, fast, verify, noBundle, noPkg, force, noRc]);
+  }, [platform, mode, selectedTools, ref, withSkill, fast, verify, noBundle, noPkg, noLink, force, noRc]);
 
   const toggleTool = (tool: string) => {
     setSelectedTools((prev) =>
@@ -258,15 +260,26 @@ export function InstallBuilder() {
                 </>
               )}
               {platform === 'android' && (
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={noPkg}
-                    onChange={(e) => setNoPkg(e.target.checked)}
-                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                  />
-                  <span>Skip pkg installs (--no-pkg)</span>
-                </label>
+                <>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={noPkg}
+                      onChange={(e) => setNoPkg(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Skip pkg installs (--no-pkg)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={noLink}
+                      onChange={(e) => setNoLink(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Skip $PREFIX/bin links (--no-link)</span>
+                  </label>
+                </>
               )}
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -298,7 +311,7 @@ export function InstallBuilder() {
             </div>
             {platform === 'android' && (
               <p className="text-xs text-slate-500">
-                Installs <code className="font-mono text-slate-700">python</code> and Bionic-native ARM64 packages via <code className="font-mono text-slate-700">pkg</code> in one batch, fetches static/musl ARM64 GitHub releases (like <code className="font-mono text-slate-700">rtk</code>, <code className="font-mono text-slate-700">f2</code>) without requiring Python, and persists <code className="font-mono text-slate-700">$HOME/.local/bin</code> in <code className="font-mono text-slate-700">~/.profile</code> and <code className="font-mono text-slate-700">~/.bashrc</code>.
+                Installs <code className="font-mono text-slate-700">python</code> and Bionic-native ARM64 packages via <code className="font-mono text-slate-700">pkg</code> in one batch, fetches static/musl ARM64 GitHub releases (like <code className="font-mono text-slate-700">rtk</code>, <code className="font-mono text-slate-700">f2</code>) without requiring Python, symlinks non-conflicting commands into <code className="font-mono text-slate-700">$PREFIX/bin</code> for immediate use in new non-login sessions, and updates <code className="font-mono text-slate-700">~/.profile</code> and <code className="font-mono text-slate-700">~/.bashrc</code>.
               </p>
             )}
           </div>

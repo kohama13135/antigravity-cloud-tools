@@ -19,7 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools
 ```
 
 - Automatically detects Android Bionic (`aarch64`), installs `python` and available Bionic-native ARM64 packages (`ripgrep`, `fd`, `tokei`, `eza`, `uv`, `sd`, `yq`, `difftastic`, `ast-grep`, `ruff`, `dasel`, `lychee`, `duckdb`) in a single `pkg` batch, and fetches static/musl ARM64 GitHub releases (such as `rtk` and `f2`) without requiring `python3` to resolve release URLs.
-- Creates/updates `~/.profile` and `~/.bashrc` so `$HOME/.local/bin` persists across new terminal sessions (pass `--no-rc` to skip).
+- Symlinks installed commands into `$PREFIX/bin` (skipping existing `pkg` binaries so nothing is overwritten) so they work immediately in new non-login agent shell sessions without `export PATH=...` (pass `--no-link` to skip).
+- Also creates/updates `~/.profile` and `~/.bashrc` for interactive shells (pass `--no-rc` to skip).
 - Pass `--no-pkg` to skip `pkg` and fetch only static/musl ARM64 binaries from GitHub Releases.
 - Checks executable compatibility before installing to avoid `x86_64` or `glibc`-only binaries on Bionic.
 - Tools without official Linux `aarch64` prebuilts (`mdq`, `htmlq`, `ruplacer`) are cleanly skipped with an info note (install via `cargo install` if needed).
