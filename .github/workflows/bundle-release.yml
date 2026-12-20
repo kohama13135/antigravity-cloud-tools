@@ -130,6 +130,13 @@ jobs:
           pptx-peek --help >/dev/null
           web-peek --help >/dev/null
           web-search --help >/dev/null
+          text-probe --help >/dev/null
+          zip-peek --help >/dev/null
+          env-diff --help >/dev/null
+          url-codec --help >/dev/null
+          img-peek --help >/dev/null
+          time-conv --help >/dev/null
+          dep-peek --help >/dev/null
           echo "All custom helpers OK"
 
           echo "=== Running ai-kit + bin helper tests ==="

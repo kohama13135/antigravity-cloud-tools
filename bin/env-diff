@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Compare .env files by key names only (NEVER prints secret values)."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+
+
+def parse_env(path: pathlib.Path) -> dict[str, str]:
+    """Return mapping of KEY -> 'SET' | 'EMPTY' (values are never stored)."""
+    result: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        k = key.strip()
+        if not k:
+            continue
+        v = val.strip().strip('"').strip("'")
+        result[k] = "SET" if v else "EMPTY"
+    return result
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Diff two .env files by key name & presence without exposing values.")
+    ap.add_argument("base", help="Base/template env file (e.g. .env.example)")
+    ap.add_argument("target", help="Target env file (e.g. .env)")
+    ap.add_argument("--strict", action="store_true", help="Exit 1 if any key is missing or empty in target")
+    args = ap.parse_args()
+
+    bp, tp = pathlib.Path(args.base), pathlib.Path(args.target)
+    if not bp.is_file():
+        print(f"NOT_FOUND\t{args.base}", file=sys.stderr)
+        return 1
+    if not tp.is_file():
+        print(f"NOT_FOUND\t{args.target}", file=sys.stderr)
+        return 1
+
+    base = parse_env(bp)
+    target = parse_env(tp)
+
+    missing = sorted(k for k in base if k not in target)
+    extra = sorted(k for k in target if k not in base)
+    empty = sorted(k for k in base if k in target and target[k] == "EMPTY")
+    ok = sorted(k for k in base if k in target and target[k] == "SET")
+
+    print(f"ENV_DIFF\tbase={bp.name}({len(base)})\ttarget={tp.name}({len(target)})\tok={len(ok)}\tmissing={len(missing)}\tempty={len(empty)}\textra={len(extra)}")
+    for k in missing:
+        print(f"  MISSING\t{k}")
+    for k in empty:
+        print(f"  EMPTY\t{k}")
+    for k in extra:
+        print(f"  EXTRA\t{k}")
+
+    if args.strict and (missing or empty):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

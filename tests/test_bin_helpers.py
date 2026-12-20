@@ -79,7 +79,26 @@ def test_mv_ref_rewrites_relative_links(tmp_path: Path) -> None:
     assert "[guide](docs/guide.md#intro)" in index.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("tool", ["md-toc", "mv-ref", "sql-peek", "openapi-peek", "pdf-toc", "xlsx-peek", "web-peek", "web-search"])
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "md-toc",
+        "mv-ref",
+        "sql-peek",
+        "openapi-peek",
+        "pdf-toc",
+        "xlsx-peek",
+        "web-peek",
+        "web-search",
+        "text-probe",
+        "zip-peek",
+        "env-diff",
+        "url-codec",
+        "img-peek",
+        "time-conv",
+        "dep-peek",
+    ],
+)
 def test_bin_help_smoke(tool: str) -> None:
     res = run_bin(tool, "--help")
     assert res.returncode == 0
@@ -260,4 +279,95 @@ def test_web_peek_normalize_and_search_ddg_parser() -> None:
             "date": "",
         }
     ]
+
+
+def test_text_probe_detect_and_convert(tmp_path: Path) -> None:
+    f = tmp_path / "win.txt"
+    f.write_bytes("あいう\r\nえお\r\n".encode("cp932"))
+    res = run_bin("text-probe", str(f))
+    assert res.returncode == 0
+    assert "enc=cp932" in res.stdout
+    assert "eol=CRLF" in res.stdout
+
+    res_conv = run_bin("text-probe", str(f), "--to", "utf-8", "--eol", "lf", "-i")
+    assert res_conv.returncode == 0
+    assert f.read_bytes() == "あいう\nえお\n".encode()
+
+
+def test_zip_peek_and_zip_slip_block(tmp_path: Path) -> None:
+    import zipfile
+
+    zpath = tmp_path / "safe.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("hello.txt", "world")
+    res = run_bin("zip-peek", str(zpath), "--extract", str(tmp_path / "out"))
+    assert res.returncode == 0
+    assert "ZIP\tsafe.zip\tentries=1" in res.stdout
+    assert (tmp_path / "out" / "hello.txt").read_text(encoding="utf-8") == "world"
+
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as zf:
+        zf.writestr("../escape.txt", "nope")
+    res_bad = run_bin("zip-peek", str(bad), "--extract", str(tmp_path / "out2"))
+    assert res_bad.returncode == 2
+    assert "UNSAFE" in res_bad.stdout
+
+
+def test_env_diff_never_leaks_values(tmp_path: Path) -> None:
+    base = tmp_path / ".env.example"
+    tgt = tmp_path / ".env"
+    base.write_text("KEY_A=\nKEY_B=\nKEY_C=\n", encoding="utf-8")
+    tgt.write_text("KEY_A=super_secret_value\nKEY_B=\nKEY_EXTRA=other_secret\n", encoding="utf-8")
+    res = run_bin("env-diff", str(base), str(tgt), "--strict")
+    assert res.returncode == 1
+    assert "MISSING\tKEY_C" in res.stdout
+    assert "EMPTY\tKEY_B" in res.stdout
+    assert "EXTRA\tKEY_EXTRA" in res.stdout
+    assert "super_secret_value" not in res.stdout
+    assert "other_secret" not in res.stdout
+
+
+def test_url_codec_img_peek_time_conv_dep_peek(tmp_path: Path) -> None:
+    import base64
+    import json
+    import struct
+
+    # url-codec jwt & parse
+    hdr = base64.urlsafe_b64encode(b'{"alg":"HS256"}').rstrip(b"=").decode()
+    pay = base64.urlsafe_b64encode(b'{"sub":"alice"}').rstrip(b"=").decode()
+    res_jwt = run_bin("url-codec", "jwt", f"{hdr}.{pay}.sig")
+    assert res_jwt.returncode == 0
+    assert json.loads(res_jwt.stdout)["payload"]["sub"] == "alice"
+
+    res_parse = run_bin("url-codec", "parse", "https://example.com/a?x=1&y=2")
+    assert res_parse.returncode == 0
+    assert "query.x\t1" in res_parse.stdout
+
+    # img-peek minimal PNG header + SVG
+    png = tmp_path / "pixel.png"
+    ihdr = struct.pack(">IIBBBBB", 64, 32, 8, 6, 0, 0, 0)
+    png.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + b"\x00\x00\x00\x00")
+    res_img = run_bin("img-peek", str(png))
+    assert res_img.returncode == 0
+    assert "PNG\t64x32" in res_img.stdout
+    assert "alpha=True" in res_img.stdout
+
+    svg = tmp_path / "icon.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"></svg>', encoding="utf-8")
+    res_svg = run_bin("img-peek", str(svg))
+    assert res_svg.returncode == 0
+    assert "SVG\t24x24" in res_svg.stdout
+
+    # time-conv
+    res_t = run_bin("time-conv", "2026-01-01T00:00:00Z", "--diff", "2026-01-02T03:00:00Z")
+    assert res_t.returncode == 0
+    assert "DIFF\t1d 3h 0s" in res_t.stdout
+
+    # dep-peek
+    pkg = tmp_path / "package.json"
+    pkg.write_text(json.dumps({"name": "demo", "dependencies": {"zod": "^3.0.0"}}), encoding="utf-8")
+    res_dep = run_bin("dep-peek", str(pkg))
+    assert res_dep.returncode == 0
+    assert "zod\t^3.0.0" in res_dep.stdout
+
 

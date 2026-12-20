@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Diagnose file encoding, BOM, line endings (CRLF/LF/CR/MIXED), NUL bytes, and optionally convert."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+
+
+def detect_encoding(raw: bytes) -> tuple[str, bool]:
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig", True
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return "utf-32", True
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16", True
+    if b"\x00" in raw[:4096]:
+        return "binary", False
+    if raw.isascii():
+        return "ascii", False
+    for enc in ("utf-8", "cp932", "euc-jp", "iso-2022-jp"):
+        try:
+            raw.decode(enc)
+            return enc, False
+        except UnicodeDecodeError:
+            continue
+    return "latin-1", False
+
+
+def detect_eol(raw: bytes) -> tuple[str, int, int, int]:
+    crlf = raw.count(b"\r\n")
+    cr_only = raw.count(b"\r") - crlf
+    lf_only = raw.count(b"\n") - crlf
+    kinds = sum(1 for c in (crlf, lf_only, cr_only) if c > 0)
+    if kinds == 0:
+        return "none", 0, 0, 0
+    if kinds > 1:
+        return "MIXED", crlf, lf_only, cr_only
+    if crlf:
+        return "CRLF", crlf, lf_only, cr_only
+    if lf_only:
+        return "LF", crlf, lf_only, cr_only
+    return "CR", crlf, lf_only, cr_only
+
+
+def inspect_file(path: pathlib.Path, to_enc: str | None, to_eol: str | None, in_place: bool) -> int:
+    raw = path.read_bytes()
+    enc, has_bom = detect_encoding(raw)
+    eol, crlf, lf_only, cr_only = detect_eol(raw)
+    nuls = raw.count(b"\x00")
+    trailing_ws = 0
+    if enc != "binary":
+        text = raw.decode(enc, errors="replace")
+        trailing_ws = sum(1 for line in text.splitlines() if line != line.rstrip(" \t"))
+    flags = []
+    if has_bom:
+        flags.append("BOM")
+    if nuls:
+        flags.append(f"NUL={nuls}")
+    if trailing_ws:
+        flags.append(f"trail_ws={trailing_ws}")
+    flag_str = f"\t[{','.join(flags)}]" if flags else ""
+    print(f"{path}\tenc={enc}\teol={eol} (crlf={crlf},lf={lf_only},cr={cr_only})\tbytes={len(raw)}{flag_str}")
+
+    if (to_enc or to_eol) and enc != "binary":
+        text = raw.decode(enc)
+        # Normalize line endings to \n first
+        norm = text.replace("\r\n", "\n").replace("\r", "\n")
+        target_eol = (to_eol or (eol.lower() if eol in {"LF", "CRLF", "CR"} else "lf")).lower()
+        if target_eol == "crlf":
+            norm = norm.replace("\n", "\r\n")
+        elif target_eol == "cr":
+            norm = norm.replace("\n", "\r")
+        target_enc = to_enc or ("utf-8" if enc == "utf-8-sig" else enc)
+        out_bytes = norm.encode(target_enc)
+        if in_place:
+            path.write_bytes(out_bytes)
+            print(f"  CONVERTED\t-> enc={target_enc}\teol={target_eol.upper()}\tbytes={len(out_bytes)}")
+        else:
+            sys.stdout.buffer.write(out_bytes)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Diagnose encoding, BOM, line endings, and optionally convert.")
+    ap.add_argument("files", nargs="+", help="File path(s) to inspect")
+    ap.add_argument("--to", dest="to_enc", help="Convert encoding (e.g. utf-8, utf-8-sig, cp932)")
+    ap.add_argument("--eol", choices=("lf", "crlf", "cr"), help="Convert line endings")
+    ap.add_argument("--in-place", "-i", action="store_true", help="Write converted bytes back to file")
+    args = ap.parse_args()
+
+    rc = 0
+    for f in args.files:
+        p = pathlib.Path(f)
+        if not p.is_file():
+            print(f"NOT_FOUND\t{f}", file=sys.stderr)
+            rc = 1
+            continue
+        inspect_file(p, args.to_enc, args.eol, args.in_place)
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

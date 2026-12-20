@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Summarize dependencies from pyproject.toml, package.json, Cargo.toml, go.mod, or build.gradle(.kts)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import sys
+
+try:
+    import tomllib  # Python 3.11+
+except ImportError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
+
+def peek_package_json(p: pathlib.Path) -> list[str]:
+    data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+    out = [f"DEPS\t{p.name}\tname={data.get('name', '-')}"]
+    for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+        deps = data.get(section)
+        if isinstance(deps, dict) and deps:
+            out.append(f"  [{section}] ({len(deps)})")
+            for k, v in sorted(deps.items()):
+                out.append(f"    {k}\t{v}")
+    return out
+
+
+def peek_pyproject(p: pathlib.Path) -> list[str]:
+    if tomllib is None:
+        return [f"DEPS\t{p.name}\t(tomllib requires Python 3.11+)"]
+    data = tomllib.loads(p.read_text(encoding="utf-8", errors="replace"))
+    proj = data.get("project", {})
+    out = [f"DEPS\t{p.name}\tname={proj.get('name', '-')}"]
+    deps = proj.get("dependencies", [])
+    if deps:
+        out.append(f"  [dependencies] ({len(deps)})")
+        for d in deps:
+            out.append(f"    {d}")
+    for grp, items in proj.get("optional-dependencies", {}).items():
+        if items:
+            out.append(f"  [optional:{grp}] ({len(items)})")
+            for d in items:
+                out.append(f"    {d}")
+    for grp, items in data.get("dependency-groups", {}).items():
+        strs = [x for x in items if isinstance(x, str)]
+        if strs:
+            out.append(f"  [group:{grp}] ({len(strs)})")
+            for d in strs:
+                out.append(f"    {d}")
+    return out
+
+
+def peek_cargo(p: pathlib.Path) -> list[str]:
+    if tomllib is None:
+        return [f"DEPS\t{p.name}\t(tomllib requires Python 3.11+)"]
+    data = tomllib.loads(p.read_text(encoding="utf-8", errors="replace"))
+    pkg = data.get("package", {})
+    out = [f"DEPS\t{p.name}\tname={pkg.get('name', '-')}"]
+    for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+        deps = data.get(section, {})
+        if isinstance(deps, dict) and deps:
+            out.append(f"  [{section}] ({len(deps)})")
+            for k, v in sorted(deps.items()):
+                ver = v if isinstance(v, str) else v.get("version", v.get("path", v.get("git", "*")))
+                out.append(f"    {k}\t{ver}")
+    return out
+
+
+def peek_go_mod(p: pathlib.Path) -> list[str]:
+    text = p.read_text(encoding="utf-8", errors="replace")
+    mod = re.search(r"^module\s+(\S+)", text, re.M)
+    out = [f"DEPS\t{p.name}\tmodule={mod.group(1) if mod else '-'}"]
+    reqs = re.findall(r"^\s*([^\s/]+/[^\s]+)\s+(v[\w.+-]+)(.*)$", text, re.M)
+    direct = [(m, v) for m, v, tail in reqs if "// indirect" not in tail]
+    indirect = [(m, v) for m, v, tail in reqs if "// indirect" in tail]
+    if direct:
+        out.append(f"  [direct] ({len(direct)})")
+        for m, v in direct:
+            out.append(f"    {m}\t{v}")
+    if indirect:
+        out.append(f"  [indirect] ({len(indirect)} hidden; pass --max-lines 0 to expand)")
+    return out
+
+
+def peek_gradle(p: pathlib.Path) -> list[str]:
+    text = p.read_text(encoding="utf-8", errors="replace")
+    pat = re.compile(r"\b(implementation|api|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|ksp|kapt)\s*\(?\s*['\"]([^'\"]+)['\"]")
+    found = pat.findall(text)
+    out = [f"DEPS\t{p.name}\tentries={len(found)}"]
+    for cfg, coord in found:
+        out.append(f"  {cfg}\t{coord}")
+    return out
+
+
+def inspect_path(p: pathlib.Path) -> list[str]:
+    name = p.name.lower()
+    if name == "package.json":
+        return peek_package_json(p)
+    if name == "pyproject.toml":
+        return peek_pyproject(p)
+    if name == "cargo.toml":
+        return peek_cargo(p)
+    if name == "go.mod":
+        return peek_go_mod(p)
+    if name in {"build.gradle", "build.gradle.kts"}:
+        return peek_gradle(p)
+    return [f"UNSUPPORTED\t{p}"]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Concise dependency summary across Python/Node/Rust/Go/Gradle manifests.")
+    ap.add_argument("files", nargs="*", help="Manifest file(s) (auto-discovers in cwd if omitted)")
+    ap.add_argument("--max-lines", type=int, default=200, help="Max output lines (0=unlimited, default: 200)")
+    args = ap.parse_args()
+
+    targets = [pathlib.Path(f) for f in args.files]
+    if not targets:
+        candidates = ("pyproject.toml", "package.json", "Cargo.toml", "go.mod", "build.gradle.kts", "build.gradle")
+        targets = [pathlib.Path(c) for c in candidates if pathlib.Path(c).is_file()]
+        if not targets:
+            print("NO_MANIFESTS_FOUND", file=sys.stderr)
+            return 1
+
+    lines: list[str] = []
+    for p in targets:
+        if not p.is_file():
+            print(f"NOT_FOUND\t{p}", file=sys.stderr)
+            continue
+        lines.extend(inspect_path(p))
+
+    shown = lines if args.max_lines <= 0 else lines[: args.max_lines]
+    for line in shown:
+        print(line)
+    if args.max_lines > 0 and len(lines) > args.max_lines:
+        print(f"... (truncated, showing {args.max_lines} of {len(lines)} lines)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

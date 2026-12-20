@@ -91,7 +91,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
   export PATH="${BIN_DIR}:${HOME}/.android/cli/bin:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek web-peek web-search xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ktlint ktfmt cwebp dwebp detekt bundletool diffuse jadx maestro svgo svg2vectordrawable android; do
+  for c in peek-data diff-struct fold-log code-outline dep-peek docx-peek env-diff git-brief img-peek md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek text-probe time-conv url-codec web-peek web-search xlsx-peek zip-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ouch dust duf procs choose bat csview zizmor dotenv-linter doggo watchexec pastel oha ktlint ktfmt cwebp dwebp detekt bundletool diffuse jadx maestro svgo svg2vectordrawable android; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-18s\t%s\n" "$c" "$loc"
     else
@@ -706,8 +706,21 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    actionlint  "rhysd/actionlint"         'actionlint_.*_linux_amd64\.tar\.gz$'
   spawn_if full    taplo       "tamasfe/taplo"            'taplo-linux-x86_64\.gz$'                             "taplo"
   spawn_if full    shfmt       "mvdan/sh"                 'shfmt_.*_linux_amd64$'                               "shfmt"
-  spawn_if full    hyperfine   "sharkdp/hyperfine"        'hyperfine-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-  spawn_if full    delta       "dandavison/delta"         'delta-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    hyperfine     "sharkdp/hyperfine"            'hyperfine-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    delta         "dandavison/delta"             'delta-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    ouch          "ouch-org/ouch"                '^ouch-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    dust          "bootandy/dust"                'dust-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    duf           "muesli/duf"                   'duf_.*_linux_x86_64\.tar\.gz$'
+  spawn_if full    procs         "dalance/procs"                'procs-.*-x86_64-linux\.zip$'
+  spawn_if full    choose        "theryangeary/choose"          '^choose-x86_64-unknown-linux-musl$'                 "choose"
+  spawn_if full    bat           "sharkdp/bat"                  'bat-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    csview        "wfxr/csview"                  'csview-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    zizmor        "zizmorcore/zizmor"            '^zizmor-x86_64-unknown-linux-gnu\.tar\.gz$'
+  spawn_if full    dotenv-linter "dotenv-linter/dotenv-linter"  '^dotenv-linter-linux-x86_64\.tar\.gz$'
+  spawn_if full    doggo         "mr-karan/doggo"               '^doggo-linux-x86_64\.tar\.gz$'
+  spawn_if full    watchexec     "watchexec/watchexec"          'watchexec-.*-x86_64-unknown-linux-musl\.tar\.xz$'
+  spawn_if full    pastel        "sharkdp/pastel"               'pastel-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    oha           "hatoo/oha"                    '^oha-linux-amd64$'                                  "oha"
 
   for pid in "${PIDS[@]}"; do
     wait "$pid" || true

@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Inspect ZIP and tar archives without extracting (handles CP932 Japanese filenames & zip-slip checks)."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+import tarfile
+import zipfile
+
+
+def _is_unsafe_path(name: str) -> bool:
+    p = pathlib.PurePosixPath(name.replace("\\", "/"))
+    return p.is_absolute() or ".." in p.parts
+
+
+def _fix_zip_name(info: zipfile.ZipInfo) -> tuple[str, bool]:
+    # Bit 11 (0x800) indicates UTF-8 filename flag
+    if info.flag_bits & 0x800:
+        return info.filename, False
+    try:
+        raw = info.filename.encode("cp437")
+    except UnicodeEncodeError:
+        return info.filename, False
+    try:
+        utf8_name = raw.decode("utf-8")
+        return utf8_name, False
+    except UnicodeDecodeError:
+        pass
+    try:
+        cp932_name = raw.decode("cp932")
+        return cp932_name, cp932_name != info.filename
+    except UnicodeDecodeError:
+        return info.filename, False
+
+
+def _human_size(n: int) -> str:
+    val = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if val < 1024 or unit == "GB":
+            return f"{val:.0f}{unit}" if unit == "B" else f"{val:.1f}{unit}"
+        val /= 1024
+    return f"{n}B"
+
+
+def inspect_zip(path: pathlib.Path, max_lines: int, extract_dir: pathlib.Path | None) -> int:
+    with zipfile.ZipFile(path, "r") as zf:
+        infos = zf.infolist()
+        total_raw = sum(i.file_size for i in infos)
+        total_cmp = sum(i.compress_size for i in infos)
+        decoded = [(i, *_fix_zip_name(i)) for i in infos]
+        cp932_count = sum(1 for _, _, was_cp932 in decoded if was_cp932)
+        unsafe = [name for _, name, _ in decoded if _is_unsafe_path(name)]
+
+        extra = []
+        if cp932_count:
+            extra.append(f"cp932_names={cp932_count}")
+        if unsafe:
+            extra.append(f"UNSAFE_PATHS={len(unsafe)}")
+        flag = f"\t[{','.join(extra)}]" if extra else ""
+        print(
+            f"ZIP\t{path.name}\tentries={len(infos)}\traw={_human_size(total_raw)}\t"
+            f"compressed={_human_size(total_cmp)}{flag}"
+        )
+
+        lines = []
+        for info, name, was_cp932 in decoded:
+            tag = " [cp932]" if was_cp932 else ""
+            warn = " [UNSAFE]" if _is_unsafe_path(name) else ""
+            lines.append(f"  {_human_size(info.file_size):>8}\t{name}{tag}{warn}")
+
+        shown = lines if max_lines <= 0 else lines[:max_lines]
+        for line in shown:
+            print(line)
+        if max_lines > 0 and len(lines) > max_lines:
+            print(f"... (truncated, showing {max_lines} of {len(lines)} entries)")
+
+        if extract_dir is not None:
+            if unsafe:
+                print(f"REFUSED\tunsafe archive paths detected: {unsafe[:3]}", file=sys.stderr)
+                return 2
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            base = extract_dir.resolve()
+            for info, name, _ in decoded:
+                target = (base / name).resolve()
+                if not str(target).startswith(str(base)):
+                    print(f"REFUSED\tpath traversal blocked: {name}", file=sys.stderr)
+                    return 2
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, target.open("wb") as dst:
+                        dst.write(src.read())
+            print(f"EXTRACTED\t{len(infos)} entries -> {base}")
+    return 0
+
+
+def inspect_tar(path: pathlib.Path, max_lines: int, extract_dir: pathlib.Path | None) -> int:
+    with tarfile.open(path, "r:*") as tf:
+        members = tf.getmembers()
+        total_raw = sum(m.size for m in members)
+        unsafe = [m.name for m in members if _is_unsafe_path(m.name)]
+        flag = f"\t[UNSAFE_PATHS={len(unsafe)}]" if unsafe else ""
+        print(f"TAR\t{path.name}\tentries={len(members)}\traw={_human_size(total_raw)}{flag}")
+        lines = [
+            f"  {_human_size(m.size):>8}\t{m.name}{' [UNSAFE]' if _is_unsafe_path(m.name) else ''}"
+            for m in members
+        ]
+        shown = lines if max_lines <= 0 else lines[:max_lines]
+        for line in shown:
+            print(line)
+        if max_lines > 0 and len(lines) > max_lines:
+            print(f"... (truncated, showing {max_lines} of {len(lines)} entries)")
+        if extract_dir is not None:
+            if unsafe:
+                print(f"REFUSED\tunsafe archive paths detected: {unsafe[:3]}", file=sys.stderr)
+                return 2
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            tf.extractall(extract_dir, filter="data")
+            print(f"EXTRACTED\t{len(members)} entries -> {extract_dir.resolve()}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Inspect ZIP/tar archives safely (handles CP932 Japanese names).")
+    ap.add_argument("archive", help="Path to .zip or .tar.* archive")
+    ap.add_argument("--max-lines", type=int, default=100, help="Max entries to display (0=unlimited, default: 100)")
+    ap.add_argument("--extract", help="Safely extract archive into target directory (blocks zip-slip)")
+    args = ap.parse_args()
+
+    p = pathlib.Path(args.archive)
+    if not p.is_file():
+        print(f"NOT_FOUND\t{args.archive}", file=sys.stderr)
+        return 1
+    dest = pathlib.Path(args.extract) if args.extract else None
+    if zipfile.is_zipfile(p):
+        return inspect_zip(p, args.max_lines, dest)
+    if tarfile.is_tarfile(p):
+        return inspect_tar(p, args.max_lines, dest)
+    print(f"UNSUPPORTED\t{args.archive}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

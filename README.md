@@ -28,17 +28,17 @@ export PATH="$HOME/.local/bin:$PATH"
 irm https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.ps1 | iex
 ```
 
-Syncs the 15 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.local\bin` so GitHub remains the single source of truth across both Cloud Linux and local Windows.
+Syncs the 22 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.local\bin` so GitHub remains the single source of truth across both Cloud Linux and local Windows.
 
 ### Modes
 
 | Mode | Command | What it installs |
 | :--- | :--- | :--- |
-| **Core** (default) | `bash install.sh --core` | 15 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `shellcheck`, `tokei`, `scc`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
-| **Slim** | `bash install.sh --slim` | 15 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
-| **Minimal** | `bash install.sh --minimal` | 15 custom commands + `uv`, `rtk` |
-| **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome`, `ty`, `xh`, `hurl`, `oxipng`, `resvg`, `gron`, `rga`, `actionlint`, `taplo`, `shfmt`, `qsv`, `hadolint`, `gitleaks`, `osv-scanner`, `hl`, `hyperfine`, `code2prompt`, `delta`, `yek`, `snip`, `xerj` |
-| **Selective** | `bash install.sh --only rg,fd,duckdb` | 15 custom commands + specified binaries only |
+| **Core** (default) | `bash install.sh --core` | 22 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `shellcheck`, `tokei`, `scc`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
+| **Slim** | `bash install.sh --slim` | 22 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
+| **Minimal** | `bash install.sh --minimal` | 22 custom commands + `uv`, `rtk` |
+| **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome`, `ty`, `xh`, `hurl`, `oxipng`, `resvg`, `gron`, `rga`, `actionlint`, `taplo`, `shfmt`, `qsv`, `hadolint`, `gitleaks`, `osv-scanner`, `hl`, `hyperfine`, `code2prompt`, `delta`, `yek`, `snip`, `xerj`, `ouch`, `dust`, `duf`, `procs`, `choose`, `bat`, `csview`, `zizmor`, `dotenv-linter`, `doggo`, `watchexec`, `pastel`, `oha` |
+| **Selective** | `bash install.sh --only rg,fd,duckdb` | 22 custom commands + specified binaries only |
 
 - Uses single-request all-in-one prebuilt bundles from `bundles-latest` GitHub Release (prefers `.tar.zst` when `zstd` is available, fetches `SHA256SUMS.txt` in parallel, and includes custom helpers to skip the repo archive download). Add `--fast` (`--no-verify`) to stream-extract directly without SHA256 verification. Falls back automatically to parallel upstream downloads.
 - Supports `CURL_USER_AGENT` and `GITHUB_TOKEN` environment variables.
@@ -49,16 +49,23 @@ Syncs the 15 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
   - `peek-data`: Compact schema, counts, and 1-row sample for JSON / JSONL / CSV / SQLite
   - `diff-struct`: Semantic diff for JSON / CSV
   - `fold-log`: Deduplicate noisy logs and stack traces
-- **`bin/` helpers** (all include `--max-lines` output guards):
+- **`bin/` helpers** (all include `--max-lines` output guards where applicable):
   - `code-outline`: Source code class/function outline with line ranges (zero deps)
-  - `git-brief`: Compact git status, recent commits, and diff stat (zero deps)
+  - `dep-peek`: Dependency summary for `pyproject.toml`, `package.json`, `Cargo.toml`, `go.mod`, `build.gradle(.kts)` (zero deps)
   - `docx-peek`: Word `.docx` heading & structure outline (zero deps)
+  - `env-diff`: Compare `.env` files by key presence only — never exposes secret values (zero deps)
+  - `git-brief`: Compact git status, recent commits, and diff stat (zero deps)
+  - `img-peek`: Image format, dimensions, alpha, and size for PNG/JPEG/GIF/WebP/BMP/SVG (zero deps)
+  - `md-toc`: Markdown heading outline with line numbers (zero deps)
+  - `mv-ref`: Move files/dirs and automatically rewrite relative Markdown links (zero deps)
   - `pptx-peek`: PowerPoint `.pptx` slide title & text outline (zero deps)
-  - `md-toc`: Markdown heading outline with line numbers
-  - `mv-ref`: Move files/dirs and automatically rewrite relative Markdown links
-  - `sql-peek`: SQLite schema, row counts, and sample rows
+  - `sql-peek`: SQLite schema, row counts, and sample rows (zero deps)
+  - `text-probe`: Encoding (UTF-8/BOM/CP932/EUC-JP), EOL (LF/CRLF/MIXED), NUL diagnostic & safe converter (zero deps)
+  - `time-conv`: Unix (s/ms/ns) ↔ ISO8601 ↔ UTC/JST/offset conversion and duration diffs (zero deps)
+  - `url-codec`: URL/Base64/Base64URL encode-decode, JWT payload viewer, hash, and URL parser (zero deps)
   - `web-peek`: Fetch Web pages into clean Markdown, headings, links, or metadata with caching, parallel batch dedup, query-focused excerpts, GitHub raw rewriting, and `llms.txt` discovery (zero deps; auto-uses `trafilatura` when installed or with `--rich`)
   - `web-search`: Multi-engine Web search CLI (`auto`: `TAVILY_API_KEY` → `EXA_API_KEY` → `BRAVE_API_KEY` → `SEARXNG_URL` → DuckDuckGo fallback; plus `hn`, `arxiv`, `github`) with caching and `--fetch K` parallel excerpts (zero deps)
+  - `zip-peek`: Safe ZIP/tar inspection with CP932 Japanese filename decoding and zip-slip protection (zero deps)
   - `openapi-peek`: Compact OpenAPI endpoint summary (auto-installs `pyyaml` on first use)
   - `pdf-toc`: PDF outline / page count (auto-installs `pymupdf` on first use)
   - `xlsx-peek`: Excel sheet names, headers, and row counts (auto-installs `openpyxl` on first use)

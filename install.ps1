@@ -22,8 +22,9 @@ param(
 $ErrorActionPreference = "Stop"
 $Repo = "kohama13135/antigravity-cloud-tools"
 $Helpers = @(
-    "code-outline", "docx-peek", "git-brief", "md-toc", "mv-ref",
-    "openapi-peek", "pdf-toc", "pptx-peek", "sql-peek", "web-peek", "web-search", "xlsx-peek"
+    "code-outline", "dep-peek", "docx-peek", "env-diff", "git-brief", "img-peek",
+    "md-toc", "mv-ref", "openapi-peek", "pdf-toc", "pptx-peek", "sql-peek",
+    "text-probe", "time-conv", "url-codec", "web-peek", "web-search", "xlsx-peek", "zip-peek"
 )
 $AiKitCmds = @{
     "peek-data"   = "peek_data"

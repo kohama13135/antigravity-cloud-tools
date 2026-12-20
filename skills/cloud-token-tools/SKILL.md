@@ -68,6 +68,15 @@ In non-interactive shell executions where `~/.bashrc` is not sourced automatical
 | HTTP client / API test | `xh`, `hurl` | `xh GET https://httpbin.org/get`, `hurl test.hurl` |
 | Web search + parallel excerpts | `web-search` | `web-search "query" --fetch 3`, `web-search "topic" --engine hn --days 7` |
 | Web page → compact Markdown/meta | `web-peek` | `web-peek https://example.com -q "keyword"`, `web-peek https://docs.site --llms` |
+| Encoding/EOL check & safe convert | `text-probe` | `text-probe data.csv`, `text-probe win.txt --to utf-8 --eol lf -i` |
+| Safe ZIP/tar peek & Japanese names | `zip-peek`, `ouch` | `zip-peek archive.zip`, `ouch decompress archive.tar.zst` |
+| `.env` key diff (no secret leak) | `env-diff`, `dotenv-linter` | `env-diff .env.example .env --strict`, `dotenv-linter` |
+| URL/Base64/JWT/hash helper | `url-codec` | `url-codec jwt <token>`, `url-codec parse "https://..."` |
+| Image header dimensions/alpha | `img-peek` | `img-peek assets/*.png assets/*.svg` |
+| Timestamp UTC/JST & duration diff | `time-conv` | `time-conv 1734672000`, `time-conv 2026-01-01 --diff 2026-01-10` |
+| Manifest dependency summary | `dep-peek` | `dep-peek pyproject.toml package.json` |
+| Disk / process / DNS / HTTP bench | `dust`, `duf`, `procs`, `doggo`, `oha` | `dust -d 2`, `duf`, `doggo example.com`, `oha --no-tui -n 50 url` |
+| Actions security / watch / columns | `zizmor`, `watchexec`, `choose`, `csview`, `bat`, `pastel` | `zizmor .github/workflows/`, `choose 0 2:4 < file`, `bat -pp -r 10:40 file` |
 | PNG/WebP/SVG & VectorDrawable assets | `oxipng`, `resvg`, `cwebp`, `svgo`, `svg2vectordrawable` | `cwebp -q 80 in.png -o out.webp`, `svgo icon.svg`, `svg2vectordrawable -i icon.svg -o ic.xml` |
 | Kotlin / Android lint & format | `ktlint`, `ktfmt`, `detekt` | `ktlint`, `ktfmt --google-style src/`, `detekt -i src/` |
 | Android APK/AAB inspect & diff | `bundletool`, `diffuse`, `jadx` | `diffuse diff old.apk new.apk`, `bundletool dump manifest --bundle=app.aab` |

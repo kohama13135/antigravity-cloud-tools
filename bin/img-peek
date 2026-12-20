@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Zero-dependency image metadata inspector (PNG, JPEG, GIF, WebP, BMP, SVG)."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import struct
+import sys
+import xml.etree.ElementTree as ET
+
+
+def inspect_png(data: bytes) -> dict[str, object] | None:
+    if len(data) < 29 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    w, h, bit_depth, color_type = struct.unpack(">IIBB", data[16:26])
+    alpha = color_type in {4, 6}
+    return {"format": "PNG", "width": w, "height": h, "extra": f"bit={bit_depth} alpha={alpha}"}
+
+
+def inspect_gif(data: bytes) -> dict[str, object] | None:
+    if len(data) < 10 or data[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    w, h = struct.unpack("<HH", data[6:10])
+    return {"format": "GIF", "width": w, "height": h, "extra": ""}
+
+
+def inspect_bmp(data: bytes) -> dict[str, object] | None:
+    if len(data) < 26 or data[:2] != b"BM":
+        return None
+    w, h = struct.unpack("<ii", data[18:26])
+    return {"format": "BMP", "width": abs(w), "height": abs(h), "extra": ""}
+
+
+def inspect_jpeg(data: bytes) -> dict[str, object] | None:
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    n = len(data)
+    while i + 4 < n:
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        marker = data[i + 1]
+        if marker in {0xD8, 0xD9, 0x01} or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if i + 4 > n:
+            break
+        seg_len = struct.unpack(">H", data[i + 2 : i + 4])[0]
+        if marker in {0xC0, 0xC1, 0xC2} and i + 9 < n:
+            h, w = struct.unpack(">HH", data[i + 5 : i + 9])
+            return {"format": "JPEG", "width": w, "height": h, "extra": ""}
+        i += 2 + seg_len
+    return {"format": "JPEG", "width": 0, "height": 0, "extra": "size=unknown"}
+
+
+def inspect_webp(data: bytes) -> dict[str, object] | None:
+    if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    chunk = data[12:16]
+    if chunk == b"VP8X" and len(data) >= 30:
+        w = 1 + int.from_bytes(data[24:27], "little")
+        h = 1 + int.from_bytes(data[27:30], "little")
+        alpha = bool(data[20] & 0x10)
+        return {"format": "WebP", "width": w, "height": h, "extra": f"vp8x alpha={alpha}"}
+    if chunk == b"VP8 " and len(data) >= 30:
+        w, h = struct.unpack("<HH", data[26:30])
+        return {"format": "WebP", "width": w & 0x3FFF, "height": h & 0x3FFF, "extra": "vp8"}
+    if chunk == b"VP8L" and len(data) >= 25:
+        bits = struct.unpack("<I", data[21:25])[0]
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+        return {"format": "WebP", "width": w, "height": h, "extra": "vp8l"}
+    return {"format": "WebP", "width": 0, "height": 0, "extra": chunk.decode("ascii", errors="replace")}
+
+
+def inspect_svg(path: pathlib.Path) -> dict[str, object] | None:
+    try:
+        root = ET.parse(path).getroot()
+    except Exception:
+        return None
+    if not root.tag.lower().endswith("svg"):
+        return None
+    w = root.attrib.get("width", "-")
+    h = root.attrib.get("height", "-")
+    vb = root.attrib.get("viewBox", "")
+    return {"format": "SVG", "width": w, "height": h, "extra": f"viewBox={vb}" if vb else ""}
+
+
+def inspect_file(path: pathlib.Path) -> str:
+    size = path.stat().st_size
+    if path.suffix.lower() == ".svg":
+        info = inspect_svg(path)
+    else:
+        data = path.read_bytes()[:65536]
+        info = (
+            inspect_png(data)
+            or inspect_jpeg(data)
+            or inspect_gif(data)
+            or inspect_webp(data)
+            or inspect_bmp(data)
+        )
+    if not info:
+        return f"{path}\tUNKNOWN\tbytes={size}"
+    extra = f"\t{info['extra']}" if info.get("extra") else ""
+    return f"{path}\t{info['format']}\t{info['width']}x{info['height']}\tbytes={size}{extra}"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Inspect image format, dimensions, alpha, and size with zero deps.")
+    ap.add_argument("files", nargs="+", help="Image file path(s)")
+    args = ap.parse_args()
+
+    rc = 0
+    for f in args.files:
+        p = pathlib.Path(f)
+        if not p.is_file():
+            print(f"NOT_FOUND\t{f}", file=sys.stderr)
+            rc = 1
+            continue
+        print(inspect_file(p))
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

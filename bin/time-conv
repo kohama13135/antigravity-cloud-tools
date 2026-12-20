@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Convert Unix timestamps (s/ms/ns), ISO8601, or 'now' across UTC/JST/custom offsets, or diff two times."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import re
+import sys
+
+JST = dt.timezone(dt.timedelta(hours=9), name="JST")
+TZ_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
+
+
+def parse_tz(spec: str) -> dt.timezone:
+    s = spec.strip().upper()
+    if s in {"UTC", "Z"}:
+        return dt.timezone.utc
+    if s == "JST":
+        return JST
+    m = TZ_RE.match(s)
+    if m:
+        sign = 1 if m.group(1) == "+" else -1
+        delta = dt.timedelta(hours=int(m.group(2)), minutes=int(m.group(3))) * sign
+        return dt.timezone(delta)
+    raise ValueError(f"unsupported timezone spec: {spec} (use UTC, JST, or +HH:MM)")
+
+
+def parse_time(value: str) -> dt.datetime:
+    s = value.strip()
+    if s.lower() == "now":
+        return dt.datetime.now(dt.timezone.utc)
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+        num = float(s)
+        abs_num = abs(num)
+        if abs_num >= 1e17:
+            num /= 1e9
+        elif abs_num >= 1e14:
+            num /= 1e6
+        elif abs_num >= 1e11:
+            num /= 1e3
+        return dt.datetime.fromtimestamp(num, tz=dt.timezone.utc)
+    iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+    parsed = dt.datetime.fromisoformat(iso)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def format_duration(seconds: float) -> str:
+    sign = "-" if seconds < 0 else ""
+    rem = abs(seconds)
+    days, rem = divmod(int(rem), 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+    parts = []
+    if days:
+        parts.append(f"{days}d")
+    if hours:
+        parts.append(f"{hours}h")
+    if mins:
+        parts.append(f"{mins}m")
+    parts.append(f"{secs}s")
+    return sign + " ".join(parts)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Convert timestamps/ISO8601 between UTC/JST/offsets or compute diffs.")
+    ap.add_argument("value", nargs="?", default="now", help="Unix timestamp (s/ms/ns), ISO8601 string, or 'now'")
+    ap.add_argument("--diff", dest="other", help="Compute duration (other - value)")
+    ap.add_argument("--tz", help="Extra timezone to display (e.g. +02:00, -07:00)")
+    args = ap.parse_args()
+
+    try:
+        t1 = parse_time(args.value)
+        if args.other:
+            t2 = parse_time(args.other)
+            delta = (t2 - t1).total_seconds()
+            print(f"DIFF\t{format_duration(delta)}\t({delta:+.3f}s)")
+            return 0
+        print(f"UTC\t{t1.isoformat()}")
+        print(f"JST\t{t1.astimezone(JST).isoformat()}")
+        if args.tz:
+            tz = parse_tz(args.tz)
+            print(f"{args.tz}\t{t1.astimezone(tz).isoformat()}")
+        print(f"UNIX\t{int(t1.timestamp())}")
+        print(f"UNIX_MS\t{int(t1.timestamp() * 1000)}")
+        return 0
+    except Exception as e:
+        print(f"ERROR\t{e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
