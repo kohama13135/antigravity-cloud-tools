@@ -88,6 +88,14 @@ In non-interactive shell executions where `~/.bashrc` is not sourced automatical
 
 ## 4. Rules of Thumb
 
-- Never dump >150-line files or verbose test logs into context; inspect structure first with `code-outline`, `md-toc`, `peek-data`, `fold-log`, `git-brief`, `rg -n`, or `tokei`.
+- **No Reinventing the Wheel (Tool-First Policy)**:
+  - Before writing ad-hoc Python/shell scripts or proposing a new custom `bin/` helper, check if a bundled CLI or existing helper already solves it: `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `rtk`, `ouch`, `bat`, `choose`, `csview`, `dust`, `duf`, `procs`, `zizmor`, `dotenv-linter`, `doggo`, `oha`, `pastel`, `watchexec`, `htmlq`, `mdq`, `difft`, `ast-grep`, `duckdb`, `qsv`, `mlr`, `trafilatura`.
+  - Prefer established tools when overlapping:
+    - Command compression: `rtk <cmd>` first for supported tools (`pytest`, `git`, `cargo`, `npm`, etc.); use `run-compact -- <cmd>` only for arbitrary commands or Windows where `rtk` is absent.
+    - Archives: `zip-peek` when checking CP932 Japanese filenames or zip-slip safety; `ouch` for general compress/decompress.
+    - Web extraction: `web-peek` auto-delegates to `trafilatura` (when installed) and `htmlq` (`--selector`); use `web-peek --rich` instead of writing a custom scraper.
+    - GitHub releases/API: use `gh` / `gh-assets` (delegates to `gh api`) instead of custom `curl`/`urllib` loops.
+  - Only add a new custom `bin/` tool when there is a **clear unmet gap** (token-bounded output guards, secret-safe `.env` handling, CP932 Japanese support, or zero-dep cross-platform Windows sync).
+- Never dump >150-line files or verbose test logs into context; inspect structure first with `code-outline`, `md-toc`, `peek-data`, `fold-log`, `git-brief`, `repo-pulse`, `rg -n`, or `tokei`.
 - Custom helpers support `--max-lines` (default 200) to prevent accidental output explosions.
 - For infrequent or Python-ecosystem analyzers (`skylos`, `deptry`, `lizard`, `complexipy`, `tach`, `code-review-graph`, `jcodemunch-mcp`, `cocoindex-code`, `knip`, `repomix`, `markitdown`), run on-demand via `uvx <tool>` or `npx <tool>` instead of pre-installing.
