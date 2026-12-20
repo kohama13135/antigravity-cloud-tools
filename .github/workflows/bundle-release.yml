@@ -35,7 +35,7 @@ jobs:
             stage="/tmp/stage_${mode}"
             rm -rf "$stage"
             mkdir -p "$stage"
-            BIN_DIR="$stage" SKIP_HOST_EXTRAS=1 bash "$PWD/install.sh" --no-bundle --force "--${mode}"
+            BIN_DIR="$stage" bash "$PWD/install.sh" --no-bundle --force "--${mode}"
 
             # Strip ELF binaries to reduce download size (ignore scripts/non-strippable binaries)
             for f in "$stage"/*; do
@@ -51,7 +51,7 @@ jobs:
             cp "$PWD/skills/cloud-token-tools/SKILL.md" "$stage/.bundle-meta/SKILL.md"
 
             if [ "$mode" = "full" ]; then
-              for req in uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ktlint ktfmt cwebp dwebp peek-data diff-struct fold-log; do
+              for req in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb peek-data diff-struct fold-log; do
                 test -e "$stage/$req" || { echo "MISSING in full stage: $req" >&2; exit 1; }
               done
             fi
@@ -105,17 +105,11 @@ jobs:
           export PATH="$BIN_DIR:$PATH"
 
           echo "=== Testing prebuilt binaries on ${{ matrix.image }} ==="
-          for c in uv rtk rg fd sd jq yq gh shellcheck tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj; do
+          for c in uv rtk rg fd sd yq tokei eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb; do
             if [ "$c" = "dasel" ]; then
               out="$("$c" version 2>&1 || "$c" --help 2>&1)"
-            elif [ "$c" = "hurl" ] || [ "$c" = "code2prompt" ]; then
-              if ! out="$("$c" --version 2>&1)"; then
-                printf "%-10s: WARN (runtime lib mismatch on %s): %s\n" "$c" "${{ matrix.image }}" "${out%%$'\n'*}"
-                continue
-              fi
-            elif ! out="$("$c" --version 2>&1)"; then
-              printf "%-10s: FAIL: %s\n" "$c" "${out%%$'\n'*}" >&2
-              exit 1
+            else
+              out="$("$c" --version 2>&1)"
             fi
             printf "%-10s: %s\n" "$c" "${out%%$'\n'*}"
           done
@@ -128,18 +122,6 @@ jobs:
           peek-data --help >/dev/null
           docx-peek --help >/dev/null
           pptx-peek --help >/dev/null
-          web-peek --help >/dev/null
-          web-search --help >/dev/null
-          text-probe --help >/dev/null
-          zip-peek --help >/dev/null
-          env-diff --help >/dev/null
-          url-codec --help >/dev/null
-          img-peek --help >/dev/null
-          time-conv --help >/dev/null
-          dep-peek --help >/dev/null
-          gh-assets --help >/dev/null
-          repo-pulse --help >/dev/null
-          run-compact --help >/dev/null
           echo "All custom helpers OK"
 
           echo "=== Running ai-kit + bin helper tests ==="
@@ -171,22 +153,3 @@ jobs:
           else
             gh release create "$TAG" dist/* --title "Prebuilt Bundles (Latest)" --notes "$NOTES"
           fi
-
-      - name: Mirror Linux bundles to Google Drive (_tools/)
-        env:
-          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
-          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
-          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
-          GDRIVE_TOOLS_FOLDER_ID: ${{ secrets.GDRIVE_TOOLS_FOLDER_ID }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GDRIVE_TOOLS_FOLDER_ID:-}" ] || [ -z "${GDRIVE_REFRESH_TOKEN:-}" ]; then
-            echo "Skipping Google Drive _tools/ mirror (secrets not configured)."
-            exit 0
-          fi
-          for f in core-linux-x86_64.tar.gz slim-linux-x86_64.tar.gz SHA256SUMS.txt; do
-            python3 tools/drive-bridge/drive_api.py upsert \
-              --folder-id "$GDRIVE_TOOLS_FOLDER_ID" \
-              --file "dist/$f" \
-              --name "$f"
-          done

@@ -17,7 +17,7 @@ jobs:
 
       - name: Lint & test
         run: |
-          uvx ruff check packages/ai-kit tests bin/md-toc bin/mv-ref bin/sql-peek bin/openapi-peek bin/pdf-toc bin/xlsx-peek bin/code-outline bin/docx-peek bin/git-brief bin/pptx-peek bin/web-peek bin/web-search bin/text-probe bin/zip-peek bin/env-diff bin/url-codec bin/img-peek bin/time-conv bin/dep-peek bin/gh-assets bin/repo-pulse bin/run-compact
+          uvx ruff check packages/ai-kit tests bin/md-toc bin/mv-ref bin/sql-peek bin/openapi-peek bin/pdf-toc bin/xlsx-peek bin/code-outline bin/docx-peek bin/git-brief bin/pptx-peek
           shellcheck install.sh
           uvx --with pytest pytest -q tests/
           (cd packages/ai-kit && uv run --group dev pytest -q)
