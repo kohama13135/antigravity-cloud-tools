@@ -77,6 +77,9 @@ In non-interactive shell executions where `~/.bashrc` is not sourced automatical
 | Manifest dependency summary | `dep-peek` | `dep-peek pyproject.toml package.json` |
 | Disk / process / DNS / HTTP bench | `dust`, `duf`, `procs`, `doggo`, `oha` | `dust -d 2`, `duf`, `doggo example.com`, `oha --no-tui -n 50 url` |
 | Actions security / watch / columns | `zizmor`, `watchexec`, `choose`, `csview`, `bat`, `pastel` | `zizmor .github/workflows/`, `choose 0 2:4 < file`, `bat -pp -r 10:40 file` |
+| One-shot repo orientation & dev tools | `repo-pulse` | `repo-pulse`, `repo-pulse /path/to/repo --commits 5` |
+| GitHub latest release assets (parallel) | `gh-assets` | `gh-assets sharkdp/bat ouch-org/ouch` |
+| Compact command/test runner | `run-compact` | `run-compact -- pytest -q tests/`, `run-compact --ok-lines 0 -- ruff check .` |
 | PNG/WebP/SVG & VectorDrawable assets | `oxipng`, `resvg`, `cwebp`, `svgo`, `svg2vectordrawable` | `cwebp -q 80 in.png -o out.webp`, `svgo icon.svg`, `svg2vectordrawable -i icon.svg -o ic.xml` |
 | Kotlin / Android lint & format | `ktlint`, `ktfmt`, `detekt` | `ktlint`, `ktfmt --google-style src/`, `detekt -i src/` |
 | Android APK/AAB inspect & diff | `bundletool`, `diffuse`, `jadx` | `diffuse diff old.apk new.apk`, `bundletool dump manifest --bundle=app.aab` |

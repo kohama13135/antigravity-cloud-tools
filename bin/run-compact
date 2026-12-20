@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Run a command and emit token-efficient summary output (quiet on success, focused tail on failure)."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import time
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Execute a command with compact status/timing/tail output.")
+    ap.add_argument("--ok-lines", type=int, default=8, help="Max tail lines to show on success (0=quiet, default: 8)")
+    ap.add_argument("--fail-lines", type=int, default=80, help="Max tail lines to show on failure (0=all, default: 80)")
+    ap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to run (prefix with -- if needed)")
+    args = ap.parse_args()
+
+    cmd = args.cmd
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        ap.error("provide a command to execute")
+
+    start = time.monotonic()
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    elapsed = time.monotonic() - start
+    lines = proc.stdout.splitlines()
+
+    status = "OK" if proc.returncode == 0 else f"FAIL({proc.returncode})"
+    print(f"{status}\t{elapsed:.2f}s\tlines={len(lines)}\tcmd={' '.join(cmd[:6])}")
+
+    limit = args.ok_lines if proc.returncode == 0 else args.fail_lines
+    if limit == 0 and proc.returncode == 0:
+        return 0
+    if limit > 0 and len(lines) > limit:
+        print(f"... ({len(lines) - limit} earlier lines omitted)")
+        tail = lines[-limit:]
+    else:
+        tail = lines
+    for ln in tail:
+        print(ln)
+    return proc.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

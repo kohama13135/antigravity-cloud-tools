@@ -137,6 +137,9 @@ jobs:
           img-peek --help >/dev/null
           time-conv --help >/dev/null
           dep-peek --help >/dev/null
+          gh-assets --help >/dev/null
+          repo-pulse --help >/dev/null
+          run-compact --help >/dev/null
           echo "All custom helpers OK"
 
           echo "=== Running ai-kit + bin helper tests ==="

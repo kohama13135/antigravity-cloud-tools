@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""One-shot compact repository orientation: git status, recent commits, layout, manifests, and installed dev tools."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import shutil
+import subprocess
+
+DEFAULT_TOOLS = ("uv", "uvx", "ruff", "pytest", "shellcheck", "gh", "rg", "fd", "jq", "node", "go", "cargo")
+MANIFEST_NAMES = ("pyproject.toml", "package.json", "Cargo.toml", "go.mod", "Makefile", "Dockerfile", "README.md")
+
+
+def _git(root: pathlib.Path, *args: str) -> str:
+    proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="One-shot compact repository orientation.")
+    ap.add_argument("path", nargs="?", default=".", help="Repository path (default: .)")
+    ap.add_argument("--commits", type=int, default=5, help="Number of recent commits (default: 5)")
+    ap.add_argument("--max-entries", type=int, default=25, help="Max top-level entries to list (default: 25)")
+    args = ap.parse_args()
+
+    root = pathlib.Path(args.path).resolve()
+    print(f"REPO\t{root.name}\t({root})")
+
+    if (root / ".git").exists():
+        branch = _git(root, "branch", "--show-current") or "DETACHED"
+        dirty = [ln for ln in _git(root, "status", "--porcelain").splitlines() if ln.strip()]
+        print(f"GIT\tbranch={branch}\tdirty={len(dirty)}")
+        if dirty:
+            for ln in dirty[:10]:
+                print(f"  {ln}")
+            if len(dirty) > 10:
+                print(f"  ... (+{len(dirty) - 10} more)")
+        log = _git(root, "log", f"-n{args.commits}", "--oneline")
+        if log:
+            print("COMMITS")
+            for ln in log.splitlines():
+                print(f"  {ln}")
+
+    entries = sorted(
+        (p for p in root.iterdir() if p.name not in {".git", "__pycache__", "node_modules", ".venv"}),
+        key=lambda p: (not p.is_dir(), p.name.lower()),
+    )
+    shown = [f"{p.name}/" if p.is_dir() else p.name for p in entries[: args.max_entries]]
+    extra = f" ... (+{len(entries) - args.max_entries})" if len(entries) > args.max_entries else ""
+    print(f"TOP\t{' '.join(shown)}{extra}")
+
+    manifests = [m for m in MANIFEST_NAMES if (root / m).exists()]
+    wf_dir = root / ".github" / "workflows"
+    workflows = sorted(p.name for p in wf_dir.glob("*.y*ml")) if wf_dir.is_dir() else []
+    if manifests:
+        print(f"FILES\t{', '.join(manifests)}")
+    if workflows:
+        print(f"CI\t{', '.join(workflows)}")
+
+    ok_tools = [t for t in DEFAULT_TOOLS if shutil.which(t)]
+    print(f"TOOLS\t{', '.join(ok_tools) if ok_tools else '(none)'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

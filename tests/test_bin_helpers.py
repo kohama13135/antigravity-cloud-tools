@@ -97,6 +97,9 @@ def test_mv_ref_rewrites_relative_links(tmp_path: Path) -> None:
         "img-peek",
         "time-conv",
         "dep-peek",
+        "gh-assets",
+        "repo-pulse",
+        "run-compact",
     ],
 )
 def test_bin_help_smoke(tool: str) -> None:
@@ -369,5 +372,44 @@ def test_url_codec_img_peek_time_conv_dep_peek(tmp_path: Path) -> None:
     res_dep = run_bin("dep-peek", str(pkg))
     assert res_dep.returncode == 0
     assert "zod\t^3.0.0" in res_dep.stdout
+
+
+def test_repo_pulse_and_run_compact(tmp_path: Path) -> None:
+    res_pulse = run_bin("repo-pulse", str(REPO_ROOT), "--commits", "2")
+    assert res_pulse.returncode == 0
+    assert "REPO\t" in res_pulse.stdout
+    assert "GIT\tbranch=" in res_pulse.stdout
+    assert "TOOLS\t" in res_pulse.stdout
+
+    res_ok = run_bin("run-compact", "--ok-lines", "2", "--", sys.executable, "-c", "print('\\n'.join(str(i) for i in range(10)))")
+    assert res_ok.returncode == 0
+    assert res_ok.stdout.startswith("OK\t")
+    assert "earlier lines omitted" in res_ok.stdout
+    assert "9\n" in res_ok.stdout
+
+    res_fail = run_bin("run-compact", "--", sys.executable, "-c", "import sys; print('boom'); sys.exit(3)")
+    assert res_fail.returncode == 3
+    assert "FAIL(3)" in res_fail.stdout
+    assert "boom" in res_fail.stdout
+
+
+def test_gh_assets_default_filter() -> None:
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("gh_assets_mod", str(BIN_DIR / "gh-assets"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    names = [
+        "tool-v1.0-x86_64-unknown-linux-musl.tar.gz",
+        "tool-v1.0-x86_64-unknown-linux-musl.tar.gz.sha256",
+        "tool-v1.0-aarch64-apple-darwin.tar.gz",
+        "tool_1.0_linux_amd64.deb",
+    ]
+    assert mod._default_filter(names, None, False) == ["tool-v1.0-x86_64-unknown-linux-musl.tar.gz"]
+
 
 
