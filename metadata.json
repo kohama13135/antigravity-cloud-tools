@@ -1,0 +1,6 @@
+{
+  "name": "Antigravity Cloud Tools",
+  "description": "Token-efficient CLI toolkit migrated to an interactive web workbench and REST API for data inspection, structural diffs, log folding, code outlines, document previews, and install command generation.",
+  "requestFramePermissions": [],
+  "capabilities": []
+}
