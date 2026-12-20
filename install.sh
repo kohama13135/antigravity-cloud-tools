@@ -91,7 +91,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
   export PATH="${BIN_DIR}:${HOME}/.android/cli/bin:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ktlint ktfmt cwebp dwebp detekt bundletool diffuse jadx maestro svgo svg2vectordrawable android; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek web-peek web-search xlsx-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ktlint ktfmt cwebp dwebp detekt bundletool diffuse jadx maestro svgo svg2vectordrawable android; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-18s\t%s\n" "$c" "$loc"
     else

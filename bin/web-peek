@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+"""Fetch and extract Web pages into compact, LLM-friendly Markdown, headings, links, or metadata.
+
+Zero required dependencies (uses Python stdlib). Automatically upgrades extraction when
+`trafilatura` is installed (or lazily installs it with `--rich`). Supports URL caching,
+parallel batch fetching, deduplication, query-focused excerpts, GitHub raw rewriting,
+and `llms.txt` discovery.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import gzip
+import hashlib
+import html
+import html.parser
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+DEFAULT_UA = os.environ.get("CURL_USER_AGENT") or (
+    "Mozilla/5.0 (compatible; antigravity-cloud-tools/1.0; +https://github.com/kohama13135/antigravity-cloud-tools)"
+)
+CACHE_DIR = pathlib.Path(os.environ.get("WEB_CACHE_DIR") or (pathlib.Path.home() / ".cache" / "ag-web"))
+
+SKIP_TAGS = frozenset({"script", "style", "noscript", "svg", "iframe", "template", "object", "embed"})
+CHROME_TAGS = frozenset({"nav", "footer", "aside", "form", "dialog"})
+BLOCK_TAGS = frozenset(
+    {
+        "p",
+        "div",
+        "section",
+        "article",
+        "main",
+        "header",
+        "footer",
+        "aside",
+        "nav",
+        "ul",
+        "ol",
+        "li",
+        "blockquote",
+        "pre",
+        "table",
+        "tr",
+        "hr",
+        "figure",
+        "figcaption",
+        "dl",
+        "dt",
+        "dd",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+    }
+)
+VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
+GITHUB_BLOB_RE = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+?)(?:[?#].*)?$")
+WS_RE = re.compile(r"[ \t\r\f\v]+")
+BLANK_LINES_RE = re.compile(r"\n{3,}")
+TOKEN_RE = re.compile(r"[A-Za-z0-9_]+|[\u3040-\u30ff\u4e00-\u9fff]{2,}")
+
+
+def ensure_pkg(mod: str, pkg: str) -> None:
+    try:
+        __import__(mod)
+    except ImportError:
+        import site
+
+        cmd = [sys.executable, "-m", "pip", "install", "-q", "--user", "--upgrade", pkg]
+        try:
+            subprocess.check_call(cmd, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError:
+            subprocess.check_call([*cmd, "--break-system-packages"])
+        user_site = site.getusersitepackages()
+        if user_site not in sys.path:
+            sys.path.insert(0, user_site)
+
+
+def normalize_url(url: str) -> tuple[str, bool]:
+    """Rewrite GitHub blob URLs to raw.githubusercontent.com for low-token direct fetches."""
+    m = GITHUB_BLOB_RE.match(url.strip())
+    if m:
+        owner, repo, ref, path = m.groups()
+        return f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}", True
+    return url.strip(), False
+
+
+def _cache_paths(url: str) -> tuple[pathlib.Path, pathlib.Path]:
+    key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
+    return CACHE_DIR / f"{key}.body", CACHE_DIR / f"{key}.meta.json"
+
+
+def _read_cache(url: str, ttl: int) -> tuple[bytes, dict[str, Any]] | None:
+    if ttl <= 0:
+        return None
+    body_p, meta_p = _cache_paths(url)
+    if not (body_p.is_file() and meta_p.is_file()):
+        return None
+    try:
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        if time.time() - float(meta.get("fetched_at", 0)) <= ttl:
+            return body_p.read_bytes(), meta
+    except Exception:
+        return None
+    return None
+
+
+def _write_cache(url: str, body: bytes, meta: dict[str, Any]) -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        body_p, meta_p = _cache_paths(url)
+        body_p.write_bytes(body)
+        meta_p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def fetch_source(
+    target: str,
+    timeout: int = 20,
+    cache_ttl: int = 3600,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Fetch a URL or read a local file path. Returns dict with body, content_type, final_url, meta."""
+    if target.startswith("file://"):
+        parsed = urllib.parse.urlparse(target)
+        p = pathlib.Path(urllib.parse.unquote(parsed.path))
+        if not p.is_file():
+            raise FileNotFoundError(f"local file not found: {p}")
+        data = p.read_bytes()
+        ctype = "text/markdown" if p.suffix.lower() in {".md", ".markdown"} else "text/html"
+        if p.suffix.lower() == ".json":
+            ctype = "application/json"
+        elif p.suffix.lower() == ".txt":
+            ctype = "text/plain"
+        return {"body": data, "content_type": ctype, "final_url": target, "source_url": target, "status": 200, "cached": False, "rewritten": False}
+
+    if not re.match(r"^https?://", target):
+        p = pathlib.Path(target)
+        if p.is_file():
+            data = p.read_bytes()
+            ctype = "text/markdown" if p.suffix.lower() in {".md", ".markdown"} else "text/html"
+            if p.suffix.lower() == ".json":
+                ctype = "application/json"
+            elif p.suffix.lower() == ".txt":
+                ctype = "text/plain"
+            return {"body": data, "content_type": ctype, "final_url": str(p), "source_url": target, "status": 200, "cached": False, "rewritten": False}
+        raise ValueError(f"invalid URL or missing file: {target}")
+
+    norm_url, rewritten = normalize_url(target)
+    if use_cache:
+        cached = _read_cache(norm_url, cache_ttl)
+        if cached is not None:
+            body, meta = cached
+            return {
+                "body": body,
+                "content_type": meta.get("content_type", "text/html"),
+                "final_url": meta.get("final_url", norm_url),
+                "source_url": target,
+                "status": meta.get("status", 200),
+                "cached": True,
+                "rewritten": rewritten,
+            }
+
+    headers = {
+        "User-Agent": DEFAULT_UA,
+        "Accept": "text/markdown, text/html, application/xhtml+xml, application/json;q=0.9, text/plain;q=0.8, */*;q=0.5",
+        "Accept-Encoding": "gzip",
+    }
+    if use_cache:
+        _, meta_p = _cache_paths(norm_url)
+        if meta_p.is_file():
+            try:
+                old_meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                if old_meta.get("etag"):
+                    headers["If-None-Match"] = old_meta["etag"]
+                if old_meta.get("last_modified"):
+                    headers["If-Modified-Since"] = old_meta["last_modified"]
+            except Exception:
+                pass
+
+    req = urllib.request.Request(norm_url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            if resp.headers.get("Content-Encoding", "").lower() == "gzip":
+                raw = gzip.decompress(raw)
+            ctype = resp.headers.get("Content-Type", "text/html").split(";", 1)[0].strip().lower()
+            final_url = resp.geturl()
+            meta = {
+                "fetched_at": time.time(),
+                "content_type": ctype,
+                "final_url": final_url,
+                "status": resp.status,
+                "etag": resp.headers.get("ETag", ""),
+                "last_modified": resp.headers.get("Last-Modified", ""),
+            }
+            if use_cache:
+                _write_cache(norm_url, raw, meta)
+            return {
+                "body": raw,
+                "content_type": ctype,
+                "final_url": final_url,
+                "source_url": target,
+                "status": resp.status,
+                "cached": False,
+                "rewritten": rewritten,
+            }
+    except urllib.error.HTTPError as e:
+        if e.code == 304 and use_cache:
+            body_p, meta_p = _cache_paths(norm_url)
+            if body_p.is_file() and meta_p.is_file():
+                meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                meta["fetched_at"] = time.time()
+                meta_p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+                return {
+                    "body": body_p.read_bytes(),
+                    "content_type": meta.get("content_type", "text/html"),
+                    "final_url": meta.get("final_url", norm_url),
+                    "source_url": target,
+                    "status": 200,
+                    "cached": True,
+                    "rewritten": rewritten,
+                }
+        raise
+
+
+def decode_bytes(raw: bytes, content_type: str = "") -> str:
+    m = re.search(r"charset=([\w-]+)", content_type, re.I)
+    candidates = [m.group(1)] if m else []
+    candidates.extend(["utf-8", "cp932", "latin-1"])
+    for enc in candidates:
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+class _HTMLInspector(html.parser.HTMLParser):
+    """Lightweight single-pass HTML parser extracting meta, JSON-LD, links, headings, and clean Markdown."""
+
+    def __init__(self, base_url: str = "") -> None:
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.title_parts: list[str] = []
+        self.in_title = False
+        self.meta: dict[str, str] = {}
+        self.canonical = ""
+        self.lang = ""
+        self.json_ld: list[dict[str, Any]] = []
+        self.in_json_ld = False
+        self.json_ld_buf: list[str] = []
+
+        self.links: list[tuple[str, str]] = []
+        self._link_href: str | None = None
+        self._link_text: list[str] = []
+
+        self.headings: list[tuple[int, str]] = []
+        self._heading_level: int | None = None
+        self._heading_text: list[str] = []
+
+        self._skip_depth = 0
+        self._chrome_depth = 0
+        self._main_depth = 0
+        self._in_pre = False
+        self._in_code = False
+        self._list_stack: list[tuple[str, int]] = []
+        self._chunks_all: list[str] = []
+        self._chunks_main: list[str] = []
+
+    def _emit(self, text: str) -> None:
+        self._chunks_all.append(text)
+        if self._main_depth > 0:
+            self._chunks_main.append(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        ad = {k.lower(): (v or "") for k, v in attrs}
+
+        if t == "html" and ad.get("lang") and not self.lang:
+            self.lang = ad["lang"]
+        if t == "title":
+            self.in_title = True
+        elif t == "meta":
+            key = (ad.get("property") or ad.get("name") or "").strip().lower()
+            val = ad.get("content", "").strip()
+            if key and val and key not in self.meta:
+                self.meta[key] = val
+        elif t == "link" and ad.get("rel", "").lower() == "canonical" and ad.get("href"):
+            self.canonical = urllib.parse.urljoin(self.base_url, ad["href"]) if self.base_url else ad["href"]
+        elif t == "script" and "ld+json" in ad.get("type", "").lower():
+            self.in_json_ld = True
+            self.json_ld_buf = []
+
+        if t in SKIP_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth > 0:
+            return
+
+        if t in {"main", "article"} or ad.get("role", "").lower() == "main":
+            self._main_depth += 1
+
+        if t in CHROME_TAGS and self._main_depth == 0:
+            self._chrome_depth += 1
+            return
+        if self._chrome_depth > 0:
+            return
+
+        if t in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            lvl = int(t[1])
+            self._heading_level = lvl
+            self._heading_text = []
+            self._emit(f"\n\n{'#' * lvl} ")
+        elif t == "a" and ad.get("href"):
+            href = ad["href"].strip()
+            if href and not href.startswith(("javascript:", "mailto:", "tel:")):
+                resolved = urllib.parse.urljoin(self.base_url, href) if self.base_url else href
+                self._link_href = resolved
+                self._link_text = []
+        elif t == "br":
+            self._emit("\n")
+        elif t == "hr":
+            self._emit("\n\n---\n\n")
+        elif t == "pre":
+            self._in_pre = True
+            self._emit("\n\n```\n")
+        elif t == "code" and not self._in_pre:
+            self._in_code = True
+            self._emit("`")
+        elif t == "blockquote":
+            self._emit("\n\n> ")
+        elif t in {"ul", "ol"}:
+            self._list_stack.append((t, 0))
+            self._emit("\n")
+        elif t == "li":
+            if self._list_stack:
+                ltype, count = self._list_stack[-1]
+                count += 1
+                self._list_stack[-1] = (ltype, count)
+                indent = "  " * (len(self._list_stack) - 1)
+                bullet = f"{count}. " if ltype == "ol" else "- "
+                self._emit(f"\n{indent}{bullet}")
+            else:
+                self._emit("\n- ")
+        elif t in {"td", "th"}:
+            self._emit(" | ")
+        elif t == "tr":
+            self._emit("\n|")
+        elif t in BLOCK_TAGS:
+            self._emit("\n\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "title":
+            self.in_title = False
+        elif t == "script" and self.in_json_ld:
+            self.in_json_ld = False
+            raw_ld = "".join(self.json_ld_buf).strip()
+            if raw_ld:
+                try:
+                    parsed = json.loads(raw_ld)
+                    if isinstance(parsed, list):
+                        self.json_ld.extend(x for x in parsed if isinstance(x, dict))
+                    elif isinstance(parsed, dict):
+                        self.json_ld.append(parsed)
+                except Exception:
+                    pass
+
+        if t in SKIP_TAGS:
+            if self._skip_depth > 0:
+                self._skip_depth -= 1
+            return
+        if self._skip_depth > 0:
+            return
+
+        if t in CHROME_TAGS and self._main_depth == 0:
+            if self._chrome_depth > 0:
+                self._chrome_depth -= 1
+            return
+        if self._chrome_depth > 0:
+            return
+
+        if t in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            if self._heading_level is not None:
+                text = WS_RE.sub(" ", "".join(self._heading_text)).strip()
+                if text:
+                    self.headings.append((self._heading_level, text))
+                self._heading_level = None
+                self._heading_text = []
+            self._emit("\n\n")
+        elif t == "a" and self._link_href is not None:
+            text = WS_RE.sub(" ", "".join(self._link_text)).strip()
+            self.links.append((text or self._link_href, self._link_href))
+            self._link_href = None
+            self._link_text = []
+        elif t == "pre":
+            self._in_pre = False
+            self._emit("\n```\n\n")
+        elif t == "code" and self._in_code:
+            self._in_code = False
+            self._emit("`")
+        elif t in {"ul", "ol"} and self._list_stack:
+            self._list_stack.pop()
+            self._emit("\n")
+        elif t in {"p", "blockquote", "section", "article", "table"}:
+            self._emit("\n\n")
+
+        if t in {"main", "article"} and self._main_depth > 0:
+            self._main_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self.in_title:
+            self.title_parts.append(data)
+        if self.in_json_ld:
+            self.json_ld_buf.append(data)
+        if self._skip_depth > 0 or self._chrome_depth > 0:
+            return
+        if self._heading_level is not None:
+            self._heading_text.append(data)
+        if self._link_href is not None:
+            self._link_text.append(data)
+        if self._in_pre:
+            self._emit(data)
+        else:
+            collapsed = WS_RE.sub(" ", data.replace("\n", " "))
+            if collapsed:
+                self._emit(collapsed)
+
+    def title(self) -> str:
+        return WS_RE.sub(" ", "".join(self.title_parts)).strip() or self.meta.get("og:title", "")
+
+    def markdown(self) -> str:
+        main_txt = self._normalize("".join(self._chunks_main))
+        all_txt = self._normalize("".join(self._chunks_all))
+        # Prefer <main>/<article> only when it contains substantial content.
+        if len(main_txt) >= 180 or (len(main_txt) >= 40 and len(main_txt) >= len(all_txt) * 0.25):
+            return main_txt
+        return all_txt
+
+    @staticmethod
+    def _normalize(text: str) -> str:
+        lines = []
+        in_fence = False
+        for raw_line in text.splitlines():
+            if raw_line.strip().startswith("```"):
+                in_fence = not in_fence
+                lines.append(raw_line.strip())
+                continue
+            if in_fence:
+                lines.append(raw_line.rstrip())
+            else:
+                line = WS_RE.sub(" ", raw_line).strip()
+                lines.append(line)
+        cleaned = "\n".join(lines)
+        cleaned = BLANK_LINES_RE.sub("\n\n", cleaned).strip()
+        return html.unescape(cleaned)
+
+
+def _try_trafilatura(raw_html: str, url: str) -> str | None:
+    try:
+        import trafilatura  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    try:
+        res = trafilatura.extract(
+            raw_html,
+            url=url,
+            output_format="markdown",
+            include_links=True,
+            include_tables=True,
+            favor_precision=True,
+        )
+        return res.strip() if res else None
+    except Exception:
+        return None
+
+
+def _run_htmlq(raw_html: str, selector: str) -> str | None:
+    if not shutil.which("htmlq"):
+        return None
+    proc = subprocess.run(
+        ["htmlq", selector],
+        input=raw_html,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    return None
+
+
+def _tokenize(text: str) -> set[str]:
+    return {m.group(0).lower() for m in TOKEN_RE.finditer(text)}
+
+
+def select_query_excerpts(md: str, query: str, max_chunks: int = 8) -> str:
+    """Rank paragraphs/sections by token overlap with query and keep the best excerpts."""
+    q_tokens = _tokenize(query)
+    if not q_tokens:
+        return md
+    blocks = [b.strip() for b in re.split(r"\n{2,}", md) if b.strip()]
+    if not blocks:
+        return md
+    scored: list[tuple[float, int, str]] = []
+    current_heading = ""
+    for idx, block in enumerate(blocks):
+        if block.startswith("#"):
+            current_heading = block
+        b_tokens = _tokenize(block)
+        overlap = len(q_tokens & b_tokens)
+        if overlap == 0:
+            continue
+        # Favor high overlap density without letting tiny lines dominate.
+        score = overlap + (overlap / (len(b_tokens) ** 0.5 + 1.0))
+        entry = f"{current_heading}\n{block}" if current_heading and not block.startswith("#") else block
+        scored.append((score, idx, entry))
+    if not scored:
+        return md[:4000]
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    chosen = sorted(scored[:max_chunks], key=lambda x: x[1])
+    seen: set[str] = set()
+    out: list[str] = []
+    for _, _, entry in chosen:
+        if entry not in seen:
+            seen.add(entry)
+            out.append(entry)
+    return "\n\n".join(out)
+
+
+def dedup_paragraphs(md: str, seen_hashes: set[str]) -> tuple[str, int]:
+    """Drop duplicate substantial paragraphs across batch fetches."""
+    kept: list[str] = []
+    dropped = 0
+    for block in re.split(r"\n{2,}", md):
+        b = block.strip()
+        if not b:
+            continue
+        norm = WS_RE.sub(" ", b.lower())
+        if len(norm) >= 60:
+            h = hashlib.md5(norm.encode("utf-8")).hexdigest()
+            if h in seen_hashes:
+                dropped += 1
+                continue
+            seen_hashes.add(h)
+        kept.append(b)
+    return "\n\n".join(kept), dropped
+
+
+def json_peek(raw_text: str) -> str:
+    """Compact structural summary of a JSON response."""
+    data = json.loads(raw_text)
+    if isinstance(data, list):
+        sample = json.dumps(data[0], ensure_ascii=False)[:400] if data else "[]"
+        return f"JSON\ttype=list\tlen={len(data)}\nSAMPLE\t{sample}"
+    if isinstance(data, dict):
+        keys = list(data.keys())
+        preview = json.dumps(data, ensure_ascii=False, indent=2)
+        if len(preview) > 4000:
+            preview = preview[:4000] + "\n... (truncated JSON preview)"
+        return f"JSON\ttype=dict\tkeys={len(keys)} ({', '.join(keys[:15])})\n{preview}"
+    return f"JSON\ttype={type(data).__name__}\t{data}"
+
+
+def truncate_output(text: str, max_lines: int, max_chars: int) -> str:
+    if max_chars > 0 and len(text) > max_chars:
+        text = text[:max_chars].rstrip() + f"\n... (truncated at {max_chars} chars)"
+    lines = text.splitlines()
+    if max_lines > 0 and len(lines) > max_lines:
+        return "\n".join(lines[:max_lines]) + f"\n... (truncated, showing {max_lines} of {len(lines)} lines)"
+    return text
+
+
+def process_target(
+    target: str,
+    mode: str = "md",
+    selector: str | None = None,
+    query: str | None = None,
+    link_filter: str | None = None,
+    same_origin: bool = False,
+    timeout: int = 20,
+    cache_ttl: int = 3600,
+    use_cache: bool = True,
+    rich: bool = False,
+    llms: bool = False,
+    full_llms: bool = False,
+) -> dict[str, Any]:
+    """Fetch and extract a single target into a structured dictionary."""
+    if llms or full_llms:
+        parsed = urllib.parse.urlparse(target)
+        if parsed.scheme in {"http", "https"}:
+            filename = "llms-full.txt" if full_llms else "llms.txt"
+            target = f"{parsed.scheme}://{parsed.netloc}/{filename}"
+
+    fetched = fetch_source(target, timeout=timeout, cache_ttl=cache_ttl, use_cache=use_cache)
+    raw_bytes: bytes = fetched["body"]
+    ctype: str = fetched["content_type"]
+    final_url: str = fetched["final_url"]
+    text = decode_bytes(raw_bytes, ctype)
+
+    result: dict[str, Any] = {
+        "url": final_url,
+        "source_url": target,
+        "content_type": ctype,
+        "bytes": len(raw_bytes),
+        "cached": fetched["cached"],
+        "rewritten": fetched["rewritten"],
+        "title": "",
+        "content": "",
+    }
+
+    if "application/json" in ctype or ctype.endswith("+json"):
+        result["content"] = json_peek(text) if mode != "raw" else text
+        return result
+
+    if "application/pdf" in ctype:
+        result["content"] = f"PDF\tbytes={len(raw_bytes)}\turl={final_url}\n(Use pdf-toc on downloaded file to inspect outline.)"
+        return result
+
+    if mode == "raw" or ctype in {"text/plain", "text/markdown", "text/x-markdown"}:
+        md = text.strip()
+        if query:
+            md = select_query_excerpts(md, query)
+        result["content"] = md
+        return result
+
+    if selector:
+        sel_out = _run_htmlq(text, selector)
+        if sel_out is None:
+            raise RuntimeError("`--selector` requires `htmlq` on PATH (install via `install.sh --core` or `--only htmlq`).")
+        text = sel_out
+
+    inspector = _HTMLInspector(base_url=final_url)
+    inspector.feed(text)
+    inspector.close()
+    result["title"] = inspector.title()
+
+    if mode == "meta":
+        meta_obj = {
+            "title": result["title"],
+            "url": final_url,
+            "canonical": inspector.canonical or final_url,
+            "lang": inspector.lang,
+            "description": inspector.meta.get("description") or inspector.meta.get("og:description", ""),
+            "published": inspector.meta.get("article:published_time") or inspector.meta.get("date", ""),
+            "modified": inspector.meta.get("article:modified_time", ""),
+            "og_type": inspector.meta.get("og:type", ""),
+            "json_ld_types": [str(x.get("@type", "")) for x in inspector.json_ld if x.get("@type")],
+            "headings_count": len(inspector.headings),
+            "links_count": len(inspector.links),
+        }
+        result["meta"] = meta_obj
+        result["content"] = "\n".join(f"{k}\t{v}" for k, v in meta_obj.items() if v)
+        return result
+
+    if mode == "headings":
+        lines = [f"{'  ' * (lvl - 1)}{'#' * lvl} {h}" for lvl, h in inspector.headings]
+        result["headings"] = inspector.headings
+        result["content"] = "\n".join(lines) if lines else "(no headings found)"
+        return result
+
+    if mode == "links":
+        origin = urllib.parse.urlparse(final_url).netloc
+        pat = re.compile(link_filter, re.I) if link_filter else None
+        seen_urls: set[str] = set()
+        link_lines: list[str] = []
+        links_out: list[dict[str, str]] = []
+        for label, href in inspector.links:
+            if href in seen_urls:
+                continue
+            if same_origin and urllib.parse.urlparse(href).netloc != origin:
+                continue
+            if pat and not (pat.search(label) or pat.search(href)):
+                continue
+            seen_urls.add(href)
+            clean_label = label[:80].replace("\t", " ")
+            link_lines.append(f"{clean_label}\t{href}")
+            links_out.append({"text": clean_label, "url": href})
+        result["links"] = links_out
+        result["content"] = "\n".join(link_lines) if link_lines else "(no matching links)"
+        return result
+
+    # Default: md or text
+    md = ""
+    if mode == "md" and not selector:
+        if rich:
+            ensure_pkg("trafilatura", "trafilatura")
+        extracted = _try_trafilatura(text, final_url)
+        if extracted:
+            md = extracted
+    if not md:
+        md = inspector.markdown()
+    if mode == "text":
+        md = re.sub(r"[#>`*_]+", "", md)
+        md = BLANK_LINES_RE.sub("\n\n", md).strip()
+    if query:
+        md = select_query_excerpts(md, query)
+    result["content"] = md
+    return result
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description="Fetch Web pages into compact LLM-friendly Markdown/metadata/links.")
+    ap.add_argument("targets", nargs="*", help="URL(s) or local HTML/Markdown/JSON file(s)")
+    ap.add_argument(
+        "--mode",
+        choices=("md", "text", "headings", "links", "meta", "raw"),
+        default="md",
+        help="Extraction mode (default: md)",
+    )
+    ap.add_argument("-q", "--query", help="Extract only paragraphs/sections most relevant to query")
+    ap.add_argument("--selector", help="CSS selector filter (delegates to htmlq if installed)")
+    ap.add_argument("--filter", dest="link_filter", help="Regex filter for --mode links")
+    ap.add_argument("--same-origin", action="store_true", help="Keep only same-origin links in --mode links")
+    ap.add_argument("--llms", action="store_true", help="Fetch <origin>/llms.txt")
+    ap.add_argument("--full-llms", action="store_true", help="Fetch <origin>/llms-full.txt")
+    ap.add_argument("--rich", action="store_true", help="Install/use trafilatura for higher-precision extraction")
+    ap.add_argument("--stdin", action="store_true", help="Read HTML from stdin instead of URL")
+    ap.add_argument("--base-url", default="", help="Base URL when reading HTML from stdin")
+    ap.add_argument("--timeout", type=int, default=20, help="HTTP timeout in seconds (default: 20)")
+    ap.add_argument("--cache-ttl", type=int, default=3600, help="Cache TTL in seconds (default: 3600)")
+    ap.add_argument("--no-cache", action="store_true", help="Bypass local URL cache")
+    ap.add_argument("--jobs", type=int, default=5, help="Parallel fetches for multiple URLs (default: 5)")
+    ap.add_argument("--max-lines", type=int, default=200, help="Max output lines per page (0=unlimited, default: 200)")
+    ap.add_argument("--max-chars", type=int, default=16000, help="Max output chars per page (0=unlimited, default: 16000)")
+    ap.add_argument("--json", action="store_true", help="Emit JSON output")
+    return ap
+
+
+def main() -> int:
+    ap = build_parser()
+    args = ap.parse_args()
+
+    if args.stdin:
+        raw_html = sys.stdin.read()
+        inspector = _HTMLInspector(base_url=args.base_url)
+        inspector.feed(raw_html)
+        inspector.close()
+        content = inspector.markdown()
+        if args.query:
+            content = select_query_excerpts(content, args.query)
+        if args.json:
+            print(json.dumps({"title": inspector.title(), "content": content}, ensure_ascii=False))
+        else:
+            if inspector.title():
+                print(f"TITLE\t{inspector.title()}")
+            print(truncate_output(content, args.max_lines, args.max_chars))
+        return 0
+
+    if not args.targets:
+        ap.error("provide at least one URL/file or pass --stdin")
+
+    def _run_one(t: str) -> dict[str, Any]:
+        try:
+            return process_target(
+                t,
+                mode=args.mode,
+                selector=args.selector,
+                query=args.query,
+                link_filter=args.link_filter,
+                same_origin=args.same_origin,
+                timeout=args.timeout,
+                cache_ttl=args.cache_ttl,
+                use_cache=not args.no_cache,
+                rich=args.rich,
+                llms=args.llms,
+                full_llms=args.full_llms,
+            )
+        except Exception as e:
+            return {"source_url": t, "url": t, "error": str(e)}
+
+    if len(args.targets) == 1:
+        results = [_run_one(args.targets[0])]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+            results = list(ex.map(_run_one, args.targets))
+
+    seen_hashes: set[str] = set()
+    had_error = False
+    for r in results:
+        if "error" in r:
+            had_error = True
+            continue
+        if len(results) > 1 and args.mode in {"md", "text"}:
+            deduped, dropped = dedup_paragraphs(r["content"], seen_hashes)
+            r["content"] = deduped
+            r["dedup_dropped"] = dropped
+
+    if args.json:
+        for r in results:
+            if "content" in r:
+                r["content"] = truncate_output(r["content"], args.max_lines, args.max_chars)
+        print(json.dumps(results[0] if len(results) == 1 else results, ensure_ascii=False, indent=2))
+        return 1 if had_error and len(results) == 1 else 0
+
+    for i, r in enumerate(results):
+        if i > 0:
+            print("\n" + "=" * 60)
+        if "error" in r:
+            print(f"ERROR\t{r['source_url']}\t{r['error']}", file=sys.stderr)
+            continue
+        flags = []
+        if r.get("cached"):
+            flags.append("cached")
+        if r.get("rewritten"):
+            flags.append("raw")
+        if r.get("dedup_dropped"):
+            flags.append(f"dedup={r['dedup_dropped']}")
+        flag_str = f"\t[{','.join(flags)}]" if flags else ""
+        print(f"URL\t{r['url']}\ttype={r['content_type']}\tbytes={r['bytes']}{flag_str}")
+        if r.get("title"):
+            print(f"TITLE\t{r['title']}")
+        print(truncate_output(r["content"], args.max_lines, args.max_chars))
+
+    return 1 if had_error and all("error" in r for r in results) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

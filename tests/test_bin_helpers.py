@@ -79,7 +79,7 @@ def test_mv_ref_rewrites_relative_links(tmp_path: Path) -> None:
     assert "[guide](docs/guide.md#intro)" in index.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("tool", ["md-toc", "mv-ref", "sql-peek", "openapi-peek", "pdf-toc", "xlsx-peek"])
+@pytest.mark.parametrize("tool", ["md-toc", "mv-ref", "sql-peek", "openapi-peek", "pdf-toc", "xlsx-peek", "web-peek", "web-search"])
 def test_bin_help_smoke(tool: str) -> None:
     res = run_bin(tool, "--help")
     assert res.returncode == 0
@@ -151,3 +151,113 @@ def test_git_brief_in_repo() -> None:
     assert res.returncode == 0
     assert "BRANCH\t" in res.stdout
     assert "RECENT_COMMITS" in res.stdout
+
+
+def test_web_peek_modes_query_and_dedup(tmp_path: Path) -> None:
+    sample_html = (
+        '<html lang="en"><head>'
+        "<title>Demo Docs</title>"
+        '<meta name="description" content="Compact doc guide">'
+        '<link rel="canonical" href="https://example.com/docs">'
+        '<script type="application/ld+json">{"@type": "TechArticle"}</script>'
+        "<style>.hidden{display:none}</style>"
+        "</head><body>"
+        "<nav><a href='/home'>Ignore Nav</a></nav>"
+        "<main>"
+        "<h1>Overview</h1>"
+        "<p>This shared boilerplate paragraph is intentionally long enough to trigger cross-page deduplication cleanly across multiple pages.</p>"
+        "<h2>Performance Tuning</h2>"
+        "<p>Use parallel HTTP range downloads and zstd compression to bootstrap cloud environments rapidly.</p>"
+        '<p>See <a href="https://example.com/guide">Guide</a> and <a href="https://other.org/ref">External</a>.</p>'
+        "<pre><code>web-peek https://example.com</code></pre>"
+        "</main>"
+        "<footer>Copyright notice</footer>"
+        "</body></html>"
+    )
+    p1 = tmp_path / "page1.html"
+    p2 = tmp_path / "page2.html"
+    p1.write_text(sample_html, encoding="utf-8")
+    p2.write_text(
+        sample_html.replace("Performance Tuning", "Caching Strategy"),
+        encoding="utf-8",
+    )
+
+    # md mode strips script/style/nav/footer and keeps main content
+    res_md = run_bin("web-peek", str(p1))
+    assert res_md.returncode == 0
+    assert "TITLE\tDemo Docs" in res_md.stdout
+    assert "# Overview" in res_md.stdout
+    assert "Ignore Nav" not in res_md.stdout
+    assert "Copyright notice" not in res_md.stdout
+    assert "web-peek https://example.com" in res_md.stdout
+
+    # headings mode
+    res_h = run_bin("web-peek", str(p1), "--mode", "headings")
+    assert res_h.returncode == 0
+    assert "# Overview" in res_h.stdout
+    assert "  ## Performance Tuning" in res_h.stdout
+
+    # meta mode
+    res_meta = run_bin("web-peek", str(p1), "--mode", "meta")
+    assert res_meta.returncode == 0
+    assert "description\tCompact doc guide" in res_meta.stdout
+    assert "TechArticle" in res_meta.stdout
+
+    # links mode with filter
+    res_links = run_bin("web-peek", str(p1), "--mode", "links", "--filter", "guide")
+    assert res_links.returncode == 0
+    assert "https://example.com/guide" in res_links.stdout
+    assert "https://other.org/ref" not in res_links.stdout
+
+    # query-focused excerpt
+    res_q = run_bin("web-peek", str(p1), "-q", "zstd range downloads")
+    assert res_q.returncode == 0
+    assert "zstd compression" in res_q.stdout
+
+    # batch deduplication drops repeated boilerplate paragraph on page2
+    res_batch = run_bin("web-peek", str(p1), str(p2), "--json")
+    assert res_batch.returncode == 0
+    import json
+
+    items = json.loads(res_batch.stdout)
+    assert len(items) == 2
+    assert items[1]["dedup_dropped"] >= 1
+
+
+def test_web_peek_normalize_and_search_ddg_parser() -> None:
+    import importlib.machinery
+    import importlib.util
+
+    def load_script(name: str):
+        path = BIN_DIR / name
+        loader = importlib.machinery.SourceFileLoader(f"{name.replace('-', '_')}_mod", str(path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    wp = load_script("web-peek")
+    raw_url, rewritten = wp.normalize_url("https://github.com/owner/repo/blob/main/README.md")
+    assert rewritten is True
+    assert raw_url == "https://raw.githubusercontent.com/owner/repo/main/README.md"
+
+    ws = load_script("web-search")
+    ddg_html = (
+        '<div class="result">'
+        '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fdoc">Example Doc</a>'
+        '<a class="result__snippet">Fast token-efficient CLI tools.</a>'
+        "</div>"
+    )
+    parser = ws._DDGParser()
+    parser.feed(ddg_html)
+    parser.close()
+    assert parser.results == [
+        {
+            "title": "Example Doc",
+            "url": "https://example.com/doc",
+            "snippet": "Fast token-efficient CLI tools.",
+            "date": "",
+        }
+    ]
+

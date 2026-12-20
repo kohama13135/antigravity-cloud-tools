@@ -66,6 +66,8 @@ In non-interactive shell executions where `~/.bashrc` is not sourced automatical
 | Pack repo/dir into LLM prompt | `code2prompt` | `code2prompt src/ --tokens` |
 | Python lint / format / type check / dead code | `ruff`, `ty`, `uvx` | `ruff check .`, `ty check`, `uvx skylos .` |
 | HTTP client / API test | `xh`, `hurl` | `xh GET https://httpbin.org/get`, `hurl test.hurl` |
+| Web search + parallel excerpts | `web-search` | `web-search "query" --fetch 3`, `web-search "topic" --engine hn --days 7` |
+| Web page → compact Markdown/meta | `web-peek` | `web-peek https://example.com -q "keyword"`, `web-peek https://docs.site --llms` |
 | PNG/WebP/SVG & VectorDrawable assets | `oxipng`, `resvg`, `cwebp`, `svgo`, `svg2vectordrawable` | `cwebp -q 80 in.png -o out.webp`, `svgo icon.svg`, `svg2vectordrawable -i icon.svg -o ic.xml` |
 | Kotlin / Android lint & format | `ktlint`, `ktfmt`, `detekt` | `ktlint`, `ktfmt --google-style src/`, `detekt -i src/` |
 | Android APK/AAB inspect & diff | `bundletool`, `diffuse`, `jadx` | `diffuse diff old.apk new.apk`, `bundletool dump manifest --bundle=app.aab` |

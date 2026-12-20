@@ -28,17 +28,17 @@ export PATH="$HOME/.local/bin:$PATH"
 irm https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.ps1 | iex
 ```
 
-Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.local\bin` so GitHub remains the single source of truth across both Cloud Linux and local Windows.
+Syncs the 15 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.local\bin` so GitHub remains the single source of truth across both Cloud Linux and local Windows.
 
 ### Modes
 
 | Mode | Command | What it installs |
 | :--- | :--- | :--- |
-| **Core** (default) | `bash install.sh --core` | 13 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `shellcheck`, `tokei`, `scc`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
-| **Slim** | `bash install.sh --slim` | 13 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
-| **Minimal** | `bash install.sh --minimal` | 13 custom commands + `uv`, `rtk` |
+| **Core** (default) | `bash install.sh --core` | 15 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `shellcheck`, `tokei`, `scc`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
+| **Slim** | `bash install.sh --slim` | 15 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
+| **Minimal** | `bash install.sh --minimal` | 15 custom commands + `uv`, `rtk` |
 | **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb`, `just`, `mlr`, `biome`, `ty`, `xh`, `hurl`, `oxipng`, `resvg`, `gron`, `rga`, `actionlint`, `taplo`, `shfmt`, `qsv`, `hadolint`, `gitleaks`, `osv-scanner`, `hl`, `hyperfine`, `code2prompt`, `delta`, `yek`, `snip`, `xerj` |
-| **Selective** | `bash install.sh --only rg,fd,duckdb` | 13 custom commands + specified binaries only |
+| **Selective** | `bash install.sh --only rg,fd,duckdb` | 15 custom commands + specified binaries only |
 
 - Uses single-request all-in-one prebuilt bundles from `bundles-latest` GitHub Release (prefers `.tar.zst` when `zstd` is available, fetches `SHA256SUMS.txt` in parallel, and includes custom helpers to skip the repo archive download). Add `--fast` (`--no-verify`) to stream-extract directly without SHA256 verification. Falls back automatically to parallel upstream downloads.
 - Supports `CURL_USER_AGENT` and `GITHUB_TOKEN` environment variables.
@@ -57,6 +57,8 @@ Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
   - `md-toc`: Markdown heading outline with line numbers
   - `mv-ref`: Move files/dirs and automatically rewrite relative Markdown links
   - `sql-peek`: SQLite schema, row counts, and sample rows
+  - `web-peek`: Fetch Web pages into clean Markdown, headings, links, or metadata with caching, parallel batch dedup, query-focused excerpts, GitHub raw rewriting, and `llms.txt` discovery (zero deps; auto-uses `trafilatura` when installed or with `--rich`)
+  - `web-search`: Multi-engine Web search CLI (`auto`: `TAVILY_API_KEY` → `EXA_API_KEY` → `BRAVE_API_KEY` → `SEARXNG_URL` → DuckDuckGo fallback; plus `hn`, `arxiv`, `github`) with caching and `--fetch K` parallel excerpts (zero deps)
   - `openapi-peek`: Compact OpenAPI endpoint summary (auto-installs `pyyaml` on first use)
   - `pdf-toc`: PDF outline / page count (auto-installs `pymupdf` on first use)
   - `xlsx-peek`: Excel sheet names, headers, and row counts (auto-installs `openpyxl` on first use)

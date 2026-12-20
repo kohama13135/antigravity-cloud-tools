@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""Multi-engine token-efficient Web search CLI with optional parallel fetch & query excerpting.
+
+Zero required dependencies (uses Python stdlib). Automatically chooses the best configured
+engine:
+  TAVILY_API_KEY -> EXA_API_KEY -> BRAVE_API_KEY -> SEARXNG_URL -> DuckDuckGo HTML fallback.
+Also supports built-in zero-key developer search engines: `hn` (Hacker News), `arxiv`, `github`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import gzip
+import hashlib
+import html
+import html.parser
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from typing import Any
+
+DEFAULT_UA = os.environ.get("CURL_USER_AGENT") or (
+    "Mozilla/5.0 (compatible; antigravity-cloud-tools/1.0; +https://github.com/kohama13135/antigravity-cloud-tools)"
+)
+CACHE_DIR = pathlib.Path(os.environ.get("WEB_CACHE_DIR") or (pathlib.Path.home() / ".cache" / "ag-web"))
+WS_RE = re.compile(r"\s+")
+
+
+def _load_web_peek() -> Any | None:
+    here = pathlib.Path(__file__).resolve().parent / "web-peek"
+    if not here.is_file():
+        return None
+    loader = importlib.machinery.SourceFileLoader("web_peek", str(here))
+    spec = importlib.util.spec_from_loader("web_peek", loader)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _cache_path(key: str) -> pathlib.Path:
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+    return CACHE_DIR / f"search-{digest}.json"
+
+
+def _read_cache(key: str, ttl: int) -> list[dict[str, Any]] | None:
+    if ttl <= 0:
+        return None
+    p = _cache_path(key)
+    if not p.is_file():
+        return None
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8"))
+        if time.time() - float(obj.get("fetched_at", 0)) <= ttl:
+            return obj.get("results", [])
+    except Exception:
+        return None
+    return None
+
+
+def _write_cache(key: str, results: list[dict[str, Any]]) -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        _cache_path(key).write_text(
+            json.dumps({"fetched_at": time.time(), "results": results}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+def _http_req(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    data: bytes | None = None,
+    timeout: int = 20,
+) -> bytes:
+    hdrs = {"User-Agent": DEFAULT_UA, "Accept-Encoding": "gzip"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+        if resp.headers.get("Content-Encoding", "").lower() == "gzip":
+            raw = gzip.decompress(raw)
+        return raw
+
+
+class _DDGParser(html.parser.HTMLParser):
+    """Parse DuckDuckGo HTML search results (result__a + result__snippet)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.results: list[dict[str, Any]] = []
+        self._in_title = False
+        self._in_snippet = False
+        self._cur_url = ""
+        self._cur_title: list[str] = []
+        self._cur_snippet: list[str] = []
+
+    @staticmethod
+    def _unwrap_ddg_url(href: str) -> str:
+        if href.startswith("//"):
+            href = "https:" + href
+        parsed = urllib.parse.urlparse(href)
+        if "duckduckgo.com" in parsed.netloc and parsed.path.startswith("/l/"):
+            qs = urllib.parse.parse_qs(parsed.query)
+            if "uddg" in qs and qs["uddg"]:
+                return qs["uddg"][0]
+        return href
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        ad = {k.lower(): (v or "") for k, v in attrs}
+        cls = ad.get("class", "")
+        if tag == "a" and "result__a" in cls:
+            if self._cur_url and self._cur_title:
+                self._flush()
+            self._in_title = True
+            self._cur_url = self._unwrap_ddg_url(ad.get("href", ""))
+            self._cur_title = []
+            self._cur_snippet = []
+        elif tag in {"a", "div", "span"} and "result__snippet" in cls:
+            self._in_snippet = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._in_title:
+            self._in_title = False
+        elif tag in {"a", "div", "span"} and self._in_snippet:
+            self._in_snippet = False
+            self._flush()
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self._cur_title.append(data)
+        elif self._in_snippet:
+            self._cur_snippet.append(data)
+
+    def _flush(self) -> None:
+        title = WS_RE.sub(" ", "".join(self._cur_title)).strip()
+        snippet = WS_RE.sub(" ", "".join(self._cur_snippet)).strip()
+        url = self._cur_url.strip()
+        if url and title:
+            self.results.append({"title": title, "url": url, "snippet": snippet, "date": ""})
+        self._cur_url = ""
+        self._cur_title = []
+        self._cur_snippet = []
+
+    def close(self) -> None:
+        super().close()
+        if self._cur_url and self._cur_title:
+            self._flush()
+
+
+def search_ddg(query: str, n: int, days: int | None, timeout: int) -> list[dict[str, Any]]:
+    params: dict[str, str] = {"q": query}
+    if days is not None:
+        if days <= 1:
+            params["df"] = "d"
+        elif days <= 7:
+            params["df"] = "w"
+        elif days <= 31:
+            params["df"] = "m"
+        else:
+            params["df"] = "y"
+    url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode(params)
+    raw = _http_req(url, headers={"Accept": "text/html"}, timeout=timeout).decode("utf-8", errors="replace")
+    if "anomaly-modal" in raw or "captcha" in raw.lower():
+        raise RuntimeError("DuckDuckGo returned a bot/CAPTCHA check; retry with TAVILY_API_KEY, BRAVE_API_KEY, EXA_API_KEY, or SEARXNG_URL.")
+    parser = _DDGParser()
+    parser.feed(raw)
+    parser.close()
+    return parser.results[:n]
+
+
+def search_tavily(query: str, n: int, days: int | None, timeout: int) -> list[dict[str, Any]]:
+    key = os.environ.get("TAVILY_API_KEY", "")
+    if not key:
+        raise RuntimeError("TAVILY_API_KEY is not set")
+    payload: dict[str, Any] = {
+        "api_key": key,
+        "query": query,
+        "max_results": n,
+        "search_depth": "basic",
+    }
+    if days is not None:
+        payload["days"] = days
+    raw = _http_req(
+        "https://api.tavily.com/search",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        data=json.dumps(payload).encode("utf-8"),
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    return [
+        {
+            "title": str(r.get("title", "")).strip(),
+            "url": str(r.get("url", "")).strip(),
+            "snippet": WS_RE.sub(" ", str(r.get("content", ""))).strip()[:400],
+            "date": str(r.get("published_date", "") or "").strip(),
+        }
+        for r in data.get("results", [])[:n]
+    ]
+
+
+def search_brave(query: str, n: int, days: int | None, lang: str | None, timeout: int) -> list[dict[str, Any]]:
+    key = os.environ.get("BRAVE_API_KEY", "")
+    if not key:
+        raise RuntimeError("BRAVE_API_KEY is not set")
+    params: dict[str, str] = {"q": query, "count": str(n)}
+    if days is not None:
+        if days <= 1:
+            params["freshness"] = "pd"
+        elif days <= 7:
+            params["freshness"] = "pw"
+        elif days <= 31:
+            params["freshness"] = "pm"
+        else:
+            params["freshness"] = "py"
+    if lang:
+        params["search_lang"] = lang
+    url = "https://api.search.brave.com/res/v1/web/search?" + urllib.parse.urlencode(params)
+    raw = _http_req(
+        url,
+        headers={"Accept": "application/json", "X-Subscription-Token": key},
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    items = data.get("web", {}).get("results", [])
+    return [
+        {
+            "title": str(r.get("title", "")).strip(),
+            "url": str(r.get("url", "")).strip(),
+            "snippet": WS_RE.sub(" ", html.unescape(str(r.get("description", "")))).strip()[:400],
+            "date": str(r.get("age", "") or "").strip(),
+        }
+        for r in items[:n]
+    ]
+
+
+def search_exa(query: str, n: int, days: int | None, timeout: int) -> list[dict[str, Any]]:
+    key = os.environ.get("EXA_API_KEY", "")
+    if not key:
+        raise RuntimeError("EXA_API_KEY is not set")
+    payload: dict[str, Any] = {
+        "query": query,
+        "numResults": n,
+        "contents": {"text": {"maxCharacters": 500}},
+    }
+    if days is not None:
+        ts = time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() - days * 86400))
+        payload["startPublishedDate"] = ts
+    raw = _http_req(
+        "https://api.exa.ai/search",
+        method="POST",
+        headers={"Content-Type": "application/json", "x-api-key": key},
+        data=json.dumps(payload).encode("utf-8"),
+        timeout=timeout,
+    )
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    return [
+        {
+            "title": str(r.get("title", "")).strip(),
+            "url": str(r.get("url", "")).strip(),
+            "snippet": WS_RE.sub(" ", str(r.get("text", ""))).strip()[:400],
+            "date": str(r.get("publishedDate", "") or "").strip()[:10],
+        }
+        for r in data.get("results", [])[:n]
+    ]
+
+
+def search_searxng(query: str, n: int, days: int | None, lang: str | None, timeout: int) -> list[dict[str, Any]]:
+    base = os.environ.get("SEARXNG_URL", "").rstrip("/")
+    if not base:
+        raise RuntimeError("SEARXNG_URL is not set")
+    params: dict[str, str] = {"q": query, "format": "json"}
+    if days is not None:
+        if days <= 1:
+            params["time_range"] = "day"
+        elif days <= 7:
+            params["time_range"] = "week"
+        elif days <= 31:
+            params["time_range"] = "month"
+        else:
+            params["time_range"] = "year"
+    if lang:
+        params["language"] = lang
+    url = f"{base}/search?" + urllib.parse.urlencode(params)
+    raw = _http_req(url, headers={"Accept": "application/json"}, timeout=timeout)
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    return [
+        {
+            "title": str(r.get("title", "")).strip(),
+            "url": str(r.get("url", "")).strip(),
+            "snippet": WS_RE.sub(" ", str(r.get("content", ""))).strip()[:400],
+            "date": str(r.get("publishedDate", "") or "").strip()[:10],
+        }
+        for r in data.get("results", [])[:n]
+    ]
+
+
+def search_hn(query: str, n: int, days: int | None, timeout: int) -> list[dict[str, Any]]:
+    params: dict[str, str] = {"query": query, "hitsPerPage": str(n), "tags": "story"}
+    if days is not None:
+        cutoff = int(time.time() - days * 86400)
+        params["numericFilters"] = f"created_at_i>{cutoff}"
+    url = "https://hn.algolia.com/api/v1/search?" + urllib.parse.urlencode(params)
+    raw = _http_req(url, headers={"Accept": "application/json"}, timeout=timeout)
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    out: list[dict[str, Any]] = []
+    for hit in data.get("hits", [])[:n]:
+        hn_url = f"https://news.ycombinator.com/item?id={hit.get('objectID', '')}"
+        story_url = str(hit.get("url") or hn_url)
+        pts = hit.get("points", 0)
+        cmts = hit.get("num_comments", 0)
+        out.append(
+            {
+                "title": str(hit.get("title", "")).strip(),
+                "url": story_url,
+                "snippet": f"HN points={pts} comments={cmts} ({hn_url})",
+                "date": str(hit.get("created_at", ""))[:10],
+            }
+        )
+    return out
+
+
+def search_arxiv(query: str, n: int, timeout: int) -> list[dict[str, Any]]:
+    params = {
+        "search_query": f"all:{query}",
+        "start": "0",
+        "max_results": str(n),
+        "sortBy": "relevance",
+    }
+    url = "http://export.arxiv.org/api/query?" + urllib.parse.urlencode(params)
+    raw = _http_req(url, headers={"Accept": "application/atom+xml"}, timeout=timeout)
+    root = ET.fromstring(raw)
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    out: list[dict[str, Any]] = []
+    for entry in root.findall("a:entry", ns)[:n]:
+        title = WS_RE.sub(" ", (entry.findtext("a:title", "", ns) or "")).strip()
+        summary = WS_RE.sub(" ", (entry.findtext("a:summary", "", ns) or "")).strip()[:320]
+        link = (entry.findtext("a:id", "", ns) or "").strip()
+        date = (entry.findtext("a:published", "", ns) or "")[:10]
+        authors = [a.findtext("a:name", "", ns) for a in entry.findall("a:author", ns)][:3]
+        if authors:
+            summary = f"[{', '.join(authors)}] {summary}"
+        out.append({"title": title, "url": link, "snippet": summary, "date": date})
+    return out
+
+
+def search_github(query: str, n: int, timeout: int) -> list[dict[str, Any]]:
+    params = {"q": query, "per_page": str(n), "sort": "stars", "order": "desc"}
+    url = "https://api.github.com/search/repositories?" + urllib.parse.urlencode(params)
+    hdrs = {"Accept": "application/vnd.github+json"}
+    tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if tok:
+        hdrs["Authorization"] = f"Bearer {tok}"
+    raw = _http_req(url, headers=hdrs, timeout=timeout)
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    return [
+        {
+            "title": str(r.get("full_name", "")),
+            "url": str(r.get("html_url", "")),
+            "snippet": f"★{r.get('stargazers_count', 0)} {r.get('language') or '-'} | {WS_RE.sub(' ', str(r.get('description') or '')).strip()[:280]}",
+            "date": str(r.get("pushed_at", ""))[:10],
+        }
+        for r in data.get("items", [])[:n]
+    ]
+
+
+def pick_engine(requested: str) -> str:
+    if requested != "auto":
+        return requested
+    if os.environ.get("TAVILY_API_KEY"):
+        return "tavily"
+    if os.environ.get("EXA_API_KEY"):
+        return "exa"
+    if os.environ.get("BRAVE_API_KEY"):
+        return "brave"
+    if os.environ.get("SEARXNG_URL"):
+        return "searxng"
+    return "ddg"
+
+
+def run_search(
+    engine: str,
+    query: str,
+    n: int,
+    days: int | None,
+    lang: str | None,
+    timeout: int,
+) -> list[dict[str, Any]]:
+    if engine == "tavily":
+        return search_tavily(query, n, days, timeout)
+    if engine == "exa":
+        return search_exa(query, n, days, timeout)
+    if engine == "brave":
+        return search_brave(query, n, days, lang, timeout)
+    if engine == "searxng":
+        return search_searxng(query, n, days, lang, timeout)
+    if engine == "hn":
+        return search_hn(query, n, days, timeout)
+    if engine == "arxiv":
+        return search_arxiv(query, n, timeout)
+    if engine == "github":
+        return search_github(query, n, timeout)
+    if engine == "ddg":
+        return search_ddg(query, n, days, timeout)
+    raise ValueError(f"unsupported engine: {engine}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description="Multi-engine token-efficient Web search CLI.")
+    ap.add_argument("query", help="Search query")
+    ap.add_argument(
+        "--engine",
+        choices=("auto", "ddg", "tavily", "brave", "exa", "searxng", "hn", "arxiv", "github"),
+        default="auto",
+        help="Search engine (default: auto)",
+    )
+    ap.add_argument("-n", "--limit", type=int, default=8, help="Max search results (default: 8)")
+    ap.add_argument("--site", action="append", default=[], help="Restrict to domain(s), e.g. --site docs.python.org")
+    ap.add_argument("--days", type=int, help="Recency filter in days")
+    ap.add_argument("--lang", help="Language hint (e.g. ja, en)")
+    ap.add_argument("--fetch", type=int, default=0, help="Concurrently peek top K result URLs with query-focused excerpts")
+    ap.add_argument("--fetch-lines", type=int, default=60, help="Max excerpt lines per fetched page (default: 60)")
+    ap.add_argument("--timeout", type=int, default=20, help="HTTP timeout in seconds (default: 20)")
+    ap.add_argument("--cache-ttl", type=int, default=900, help="Search cache TTL in seconds (default: 900)")
+    ap.add_argument("--no-cache", action="store_true", help="Bypass search cache")
+    ap.add_argument("--json", action="store_true", help="Emit JSON output")
+    return ap
+
+
+def main() -> int:
+    ap = build_parser()
+    args = ap.parse_args()
+
+    engine = pick_engine(args.engine)
+    full_query = args.query.strip()
+    if args.site and engine not in {"hn", "arxiv", "github"}:
+        if len(args.site) == 1:
+            full_query = f"site:{args.site[0]} {full_query}"
+        else:
+            joined = " OR ".join(f"site:{s}" for s in args.site)
+            full_query = f"({joined}) {full_query}"
+
+    cache_key = f"{engine}|{args.limit}|{args.days}|{args.lang}|{full_query}"
+    cached = False
+    results: list[dict[str, Any]] | None = None
+    if not args.no_cache:
+        results = _read_cache(cache_key, args.cache_ttl)
+        if results is not None:
+            cached = True
+
+    if results is None:
+        try:
+            results = run_search(engine, full_query, args.limit, args.days, args.lang, args.timeout)
+            if not args.no_cache:
+                _write_cache(cache_key, results)
+        except Exception as e:
+            print(f"ERROR\tengine={engine}\t{e}", file=sys.stderr)
+            return 1
+
+    excerpts: list[dict[str, Any]] = []
+    if args.fetch > 0 and results:
+        wp = _load_web_peek()
+        if wp is None:
+            print("WARN\tweb-peek not found alongside web-search; skipping --fetch", file=sys.stderr)
+        else:
+            targets = [r["url"] for r in results[: args.fetch] if r.get("url")]
+
+            def _peek(u: str) -> dict[str, Any]:
+                try:
+                    return wp.process_target(
+                        u,
+                        mode="md",
+                        query=args.query,
+                        timeout=args.timeout,
+                        cache_ttl=max(args.cache_ttl, 3600),
+                        use_cache=not args.no_cache,
+                    )
+                except Exception as e:
+                    return {"url": u, "error": str(e)}
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(targets))) as ex:
+                fetched_list = list(ex.map(_peek, targets))
+
+            seen_hashes: set[str] = set()
+            for item in fetched_list:
+                if "error" not in item:
+                    content, dropped = wp.dedup_paragraphs(item.get("content", ""), seen_hashes)
+                    item["content"] = wp.truncate_output(content, args.fetch_lines, 5000)
+                    item["dedup_dropped"] = dropped
+                excerpts.append(item)
+
+    if args.json:
+        payload: dict[str, Any] = {
+            "engine": engine,
+            "query": full_query,
+            "cached": cached,
+            "results": results,
+        }
+        if excerpts:
+            payload["excerpts"] = excerpts
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    flag = " [cached]" if cached else ""
+    print(f"SEARCH\tengine={engine}\tresults={len(results)}{flag}\tquery={full_query}")
+    for idx, r in enumerate(results, 1):
+        date_part = f" [{r['date']}]" if r.get("date") else ""
+        print(f"{idx}. {r['title']}{date_part}")
+        print(f"   URL: {r['url']}")
+        if r.get("snippet"):
+            print(f"   {r['snippet']}")
+
+    if excerpts:
+        print("\n## EXCERPTS")
+        for item in excerpts:
+            if "error" in item:
+                print(f"\n### ERROR {item['url']}\n{item['error']}")
+                continue
+            title = item.get("title") or item["url"]
+            print(f"\n### {title}\nURL: {item['url']}\n{item.get('content', '')}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
