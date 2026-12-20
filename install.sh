@@ -91,7 +91,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     *)                echo "PATH_STATUS=missing (run: export PATH=\"${BIN_DIR}:\$PATH\")" ;;
   esac
   export PATH="${BIN_DIR}:${HOME}/.android/cli/bin:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline dep-peek docx-peek env-diff gh-assets git-brief img-peek md-toc mv-ref openapi-peek pdf-toc pptx-peek repo-pulse run-compact sql-peek text-probe time-conv url-codec web-peek web-search xlsx-peek zip-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ouch dust duf procs choose bat csview zizmor dotenv-linter doggo watchexec pastel oha ktlint ktfmt cwebp dwebp detekt bundletool diffuse jadx maestro svgo svg2vectordrawable android; do
+  for c in peek-data diff-struct fold-log code-outline dep-peek docx-peek env-diff gh-assets git-brief img-peek md-toc mv-ref openapi-peek pdf-toc pptx-peek repo-pulse run-compact sql-peek text-probe time-conv url-codec web-peek web-search xlsx-peek zip-peek uv rtk rg fd sd jq yq gh shellcheck tokei scc eza mdq htmlq difft ast-grep sg ruff dasel ruplacer f2 lychee duckdb just mlr biome ty xh hurl oxipng resvg gron rga actionlint taplo shfmt qsv hadolint gitleaks osv-scanner hl hyperfine code2prompt delta yek snip xerj ouch dust duf procs choose bat csview zizmor dotenv-linter doggo watchexec pastel oha typos websocat jc agrind fend dprint rust-parallel step ktlint ktfmt cwebp dwebp detekt bundletool diffuse jadx maestro svgo svg2vectordrawable android; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-18s\t%s\n" "$c" "$loc"
     else
@@ -721,6 +721,14 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
   spawn_if full    watchexec     "watchexec/watchexec"          'watchexec-.*-x86_64-unknown-linux-musl\.tar\.xz$'
   spawn_if full    pastel        "sharkdp/pastel"               'pastel-.*-x86_64-unknown-linux-musl\.tar\.gz$'
   spawn_if full    oha           "hatoo/oha"                    '^oha-linux-amd64$'                                  "oha"
+  spawn_if full    typos         "crate-ci/typos"               'typos-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    websocat      "vi/websocat"                  '^websocat\.x86_64-unknown-linux-musl$'                "websocat"
+  spawn_if full    jc            "kellyjonbrazil/jc"            'jc-.*-linux-x86_64\.tar\.gz$'
+  spawn_if full    agrind        "rcoh/angle-grinder"           '^agrind-x86_64-unknown-linux-musl\.tar\.gz$'
+  spawn_if full    fend          "printfn/fend"                 'fend-.*-linux-x86_64-musl\.zip$'
+  spawn_if full    dprint        "dprint/dprint"                '^dprint-x86_64-unknown-linux-musl\.zip$'
+  spawn_if full    rust-parallel "aaronriekenberg/rust-parallel" '^rust-parallel-x86_64-unknown-linux-gnu\.tar\.gz$'
+  spawn_if full    step          "smallstep/cli"                '^step_linux_amd64\.tar\.gz$'
 
   for pid in "${PIDS[@]}"; do
     wait "$pid" || true

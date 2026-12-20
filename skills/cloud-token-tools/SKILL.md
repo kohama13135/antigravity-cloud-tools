@@ -80,16 +80,30 @@ In non-interactive shell executions where `~/.bashrc` is not sourced automatical
 | One-shot repo orientation & dev tools | `repo-pulse` | `repo-pulse`, `repo-pulse /path/to/repo --commits 5` |
 | GitHub latest release assets (parallel) | `gh-assets` | `gh-assets sharkdp/bat ouch-org/ouch` |
 | Compact command/test runner | `run-compact` | `run-compact -- pytest -q tests/`, `run-compact --ok-lines 0 -- ruff check .` |
+| Typo check/fix & fast format | `typos`, `dprint` | `typos`, `typos -w`, `dprint fmt` |
+| WebSocket / TLS cert inspection | `websocat`, `step` | `echo ping \| websocat wss://...`, `step certificate inspect https://example.com` |
+| Convert CLI output to JSON | `jc` | `ss -tulpn \| jc --ss`, `df -h \| jc --df` |
+| Unstructured log aggregation | `agrind` | `cat app.log \| agrind '* \| parse "* *" as lvl,msg \| count by lvl'` |
+| Unit/byte/date calc & parallel exec | `fend`, `rust-parallel` | `fend "1.5 GiB to MiB"`, `rust-parallel -i echo {} ::: a b c` |
 | PNG/WebP/SVG & VectorDrawable assets | `oxipng`, `resvg`, `cwebp`, `svgo`, `svg2vectordrawable` | `cwebp -q 80 in.png -o out.webp`, `svgo icon.svg`, `svg2vectordrawable -i icon.svg -o ic.xml` |
 | Kotlin / Android lint & format | `ktlint`, `ktfmt`, `detekt` | `ktlint`, `ktfmt --google-style src/`, `detekt -i src/` |
 | Android APK/AAB inspect & diff | `bundletool`, `diffuse`, `jadx` | `diffuse diff old.apk new.apk`, `bundletool dump manifest --bundle=app.aab` |
 | Android CLI & UI E2E tests | `android`, `maestro` | `android info`, `maestro test flow.yaml` |
 | JS/TS unused exports / clones | `npx` | `npx knip`, `npx jscpd src` |
 
-## 4. Rules of Thumb
+## 4. Quick Decision Triggers (Stop & Pick the Right Tool)
+
+- Starting in an unfamiliar repo? Run `repo-pulse` once instead of separate `find`/`git status`/`git log`/`which` calls.
+- About to write a Python one-liner to inspect GitHub releases, HTML, encodings, ZIPs, images, `.env`, JWTs, timestamps, or manifests? Stop and use `gh-assets`, `web-peek`, `text-probe`, `zip-peek`, `img-peek`, `env-diff`, `url-codec`, `time-conv`, or `dep-peek`.
+- About to parse `ps`/`df`/`ss`/`ls` text with `awk`/`sed`? Pipe through `jc --<cmd> | jq` instead.
+- About to run verbose tests/builds? Use `rtk <cmd>` first; use `run-compact -- <cmd>` only for arbitrary commands or Windows.
+- About to aggregate raw unstructured logs? Use `fold-log` (dedup) or `agrind` (parse/count/sum).
+- About to read a huge file? Use `code-outline`, `md-toc`, `peek-data`, `rg -n`, or `bat -pp -r START:END` first.
+
+## 5. Rules of Thumb
 
 - **No Reinventing the Wheel (Tool-First Policy)**:
-  - Before writing ad-hoc Python/shell scripts or proposing a new custom `bin/` helper, check if a bundled CLI or existing helper already solves it: `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `rtk`, `ouch`, `bat`, `choose`, `csview`, `dust`, `duf`, `procs`, `zizmor`, `dotenv-linter`, `doggo`, `oha`, `pastel`, `watchexec`, `htmlq`, `mdq`, `difft`, `ast-grep`, `duckdb`, `qsv`, `mlr`, `trafilatura`.
+  - Before writing ad-hoc Python/shell scripts or proposing a new custom `bin/` helper, check if a bundled CLI or existing helper already solves it: `rg`, `fd`, `sd`, `jq`, `yq`, `gh`, `rtk`, `ouch`, `bat`, `choose`, `csview`, `dust`, `duf`, `procs`, `zizmor`, `dotenv-linter`, `doggo`, `oha`, `pastel`, `watchexec`, `typos`, `websocat`, `jc`, `agrind`, `fend`, `dprint`, `rust-parallel`, `step`, `htmlq`, `mdq`, `difft`, `ast-grep`, `duckdb`, `qsv`, `mlr`, `trafilatura`.
   - Prefer established tools when overlapping:
     - Command compression: `rtk <cmd>` first for supported tools (`pytest`, `git`, `cargo`, `npm`, etc.); use `run-compact -- <cmd>` only for arbitrary commands or Windows where `rtk` is absent.
     - Archives: `zip-peek` when checking CP932 Japanese filenames or zip-slip safety; `ouch` for general compress/decompress.
