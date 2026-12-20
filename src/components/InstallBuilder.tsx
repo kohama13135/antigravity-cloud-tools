@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, Terminal } from 'lucide-react';
 
-type Platform = 'linux' | 'windows';
+type Platform = 'linux' | 'android' | 'windows';
 type InstallMode = 'ai-studio' | 'minimal' | 'slim' | 'core' | 'full' | 'only';
 
 const MODE_INFO: {
@@ -76,6 +76,7 @@ export function InstallBuilder() {
   const [fast, setFast] = useState(false);
   const [verify, setVerify] = useState(false);
   const [noBundle, setNoBundle] = useState(false);
+  const [noPkg, setNoPkg] = useState(false);
   const [force, setForce] = useState(false);
   const [noRc, setNoRc] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -99,9 +100,13 @@ export function InstallBuilder() {
     } else {
       args.push(`--${mode}`);
     }
-    if (mode === 'ai-studio' && verify) args.push('--verify');
-    if (mode !== 'ai-studio' && fast) args.push('--fast');
-    if (noBundle) args.push('--no-bundle');
+    if (platform === 'linux') {
+      if (mode === 'ai-studio' && verify) args.push('--verify');
+      if (mode !== 'ai-studio' && fast) args.push('--fast');
+      if (noBundle) args.push('--no-bundle');
+    } else if (platform === 'android' && noPkg) {
+      args.push('--no-pkg');
+    }
     if (force) args.push('--force');
     if (noRc) args.push('--no-rc');
     if (withSkill) args.push('--with-skill');
@@ -109,7 +114,7 @@ export function InstallBuilder() {
 
     const urlRef = cleanRef || 'main';
     return `curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/${urlRef}/install.sh | bash -s -- ${args.join(' ')}`;
-  }, [platform, mode, selectedTools, ref, withSkill, fast, verify, noBundle, force, noRc]);
+  }, [platform, mode, selectedTools, ref, withSkill, fast, verify, noBundle, noPkg, force, noRc]);
 
   const toggleTool = (tool: string) => {
     setSelectedTools((prev) =>
@@ -130,7 +135,7 @@ export function InstallBuilder() {
           <div>
             <h2 className="text-base font-semibold text-slate-900">Install Command Builder</h2>
             <p className="text-sm text-slate-500 mt-0.5">
-              Auto-detects writable PATH directories (e.g. ~/.local/bin or /home/appuser/.local/bin) and aligns ai-kit relative to BIN_DIR.
+              Auto-detects Linux x86_64 bundles, Linux aarch64 upstream releases, and Android ARM64 (antigravity-android / Termux Bionic via pkg + static/musl).
             </p>
           </div>
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
@@ -147,6 +152,20 @@ export function InstallBuilder() {
             </button>
             <button
               type="button"
+              onClick={() => {
+                setPlatform('android');
+                if (mode === 'ai-studio') setMode('core');
+              }}
+              className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                platform === 'android'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Android ARM64
+            </button>
+            <button
+              type="button"
               onClick={() => setPlatform('windows')}
               className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
                 platform === 'windows'
@@ -159,7 +178,7 @@ export function InstallBuilder() {
           </div>
         </div>
 
-        {platform === 'linux' && (
+        {(platform === 'linux' || platform === 'android') && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-1.5">
               {MODE_INFO.map((m) => (
@@ -204,25 +223,49 @@ export function InstallBuilder() {
             )}
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-700">
-              {mode === 'ai-studio' ? (
+              {platform === 'linux' && (
+                <>
+                  {mode === 'ai-studio' ? (
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={verify}
+                        onChange={(e) => setVerify(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span>Enforce SHA256 check (--verify)</span>
+                    </label>
+                  ) : (
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={fast}
+                        onChange={(e) => setFast(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span>Stream without SHA256 buffering (--fast)</span>
+                    </label>
+                  )}
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={noBundle}
+                      onChange={(e) => setNoBundle(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Individual downloads (--no-bundle)</span>
+                  </label>
+                </>
+              )}
+              {platform === 'android' && (
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={verify}
-                    onChange={(e) => setVerify(e.target.checked)}
+                    checked={noPkg}
+                    onChange={(e) => setNoPkg(e.target.checked)}
                     className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                   />
-                  <span>Enforce SHA256 check (--verify)</span>
-                </label>
-              ) : (
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={fast}
-                    onChange={(e) => setFast(e.target.checked)}
-                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                  />
-                  <span>Stream without SHA256 buffering (--fast)</span>
+                  <span>Skip pkg installs (--no-pkg)</span>
                 </label>
               )}
               <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -241,16 +284,7 @@ export function InstallBuilder() {
                   onChange={(e) => setNoRc(e.target.checked)}
                   className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                 />
-                <span>Skip .bashrc edits (--no-rc)</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={noBundle}
-                  onChange={(e) => setNoBundle(e.target.checked)}
-                  className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                />
-                <span>Individual downloads (--no-bundle)</span>
+                <span>Skip shell profile edits (--no-rc)</span>
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -262,6 +296,11 @@ export function InstallBuilder() {
                 <span>Include agent skill (--with-skill)</span>
               </label>
             </div>
+            {platform === 'android' && (
+              <p className="text-xs text-slate-500">
+                Installs <code className="font-mono text-slate-700">python</code> and Bionic-native ARM64 packages via <code className="font-mono text-slate-700">pkg</code> in one batch, fetches static/musl ARM64 GitHub releases (like <code className="font-mono text-slate-700">rtk</code>, <code className="font-mono text-slate-700">f2</code>) without requiring Python, and persists <code className="font-mono text-slate-700">$HOME/.local/bin</code> in <code className="font-mono text-slate-700">~/.profile</code> and <code className="font-mono text-slate-700">~/.bashrc</code>.
+              </p>
+            )}
           </div>
         )}
 
@@ -295,7 +334,7 @@ export function InstallBuilder() {
           <div className="flex items-center justify-between px-4 py-2 border-b border-slate-800 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
-              {platform === 'linux' ? 'bash' : 'powershell'}
+              {platform === 'windows' ? 'powershell' : 'bash'}
             </span>
             <button
               type="button"

@@ -1,7 +1,7 @@
 # antigravity-cloud-tools
 
-Token-efficient CLI toolkit designed for ephemeral Linux `x86_64` cloud VMs (**Cloud Antigravity** Ubuntu 24.04 and **Gemini Task** Debian 12).
-Zero compilation — installs custom Python helpers and prebuilt Linux `x86_64` binaries into `~/.local/bin` in a few seconds (2-3s via prebuilt GitHub Release bundles).
+Token-efficient CLI toolkit designed for ephemeral Linux `x86_64` cloud VMs (**Cloud Antigravity** Ubuntu 24.04 and **Gemini Task** Debian 12) as well as **Android `aarch64`** (**antigravity-android** / `com.agy` / Termux Bionic) and **Linux `aarch64`**.
+Zero compilation — installs custom Python helpers and prebuilt binaries into `~/.local/bin` (or uses `pkg` + static/musl ARM64 binaries on Android).
 
 ## Quick Start (GitHub One-Liner)
 
@@ -11,6 +11,18 @@ Zero compilation — installs custom Python helpers and prebuilt Linux `x86_64` 
 curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+### Android `aarch64` (`antigravity-android` / Termux)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
+```
+
+- Automatically detects Android Bionic (`aarch64`), installs `python` and available Bionic-native ARM64 packages (`ripgrep`, `fd`, `tokei`, `eza`, `uv`, `sd`, `yq`, `difftastic`, `ast-grep`, `ruff`, `dasel`, `lychee`, `duckdb`) in a single `pkg` batch, and fetches static/musl ARM64 GitHub releases (such as `rtk` and `f2`) without requiring `python3` to resolve release URLs.
+- Creates/updates `~/.profile` and `~/.bashrc` so `$HOME/.local/bin` persists across new terminal sessions (pass `--no-rc` to skip).
+- Pass `--no-pkg` to skip `pkg` and fetch only static/musl ARM64 binaries from GitHub Releases.
+- Checks executable compatibility before installing to avoid `x86_64` or `glibc`-only binaries on Bionic.
+- Tools without official Linux `aarch64` prebuilts (`mdq`, `htmlq`, `ruplacer`) are cleanly skipped with an info note (install via `cargo install` if needed).
 
 - Pin a release tag: `... | bash -s -- --core --ref v0.1.0`
 - Also install the agent skill (`~/.agents/skills/cloud-token-tools/SKILL.md`): add `--with-skill`
