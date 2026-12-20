@@ -474,7 +474,7 @@ export default function App() {
       case 'openapi-peek':
         return `openapi-peek ${filename || 'openapi.yaml'}${openApiFilter ? ` --filter "${openApiFilter}"` : ''}`;
       case 'env-peek':
-        return `sql-peek ${filename || '.env'}`;
+        return `env-peek ${filename || '.env'}`;
       case 'mv-ref':
         return `mv-ref ${mvSrc} ${mvDst} --dry-run${mvOutgoing ? '' : ' --no-outgoing'}`;
       case 'docx-peek':
