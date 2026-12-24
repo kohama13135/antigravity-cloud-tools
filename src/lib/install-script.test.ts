@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { execFile, execFileSync } from 'node:child_process';
 
 const INSTALL_SH = path.resolve(process.cwd(), 'install.sh');
@@ -745,4 +746,685 @@ esac
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+function makeZip(files: Record<string, { content: string; mode?: number }>): Buffer {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zip-build-'));
+  const outPath = path.join(os.tmpdir(), `archive-${crypto.randomUUID()}.zip`);
+  try {
+    for (const [relPath, spec] of Object.entries(files)) {
+      const full = path.join(dir, relPath);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, spec.content, 'utf8');
+      if (spec.mode !== undefined) {
+        fs.chmodSync(full, spec.mode);
+      }
+    }
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        `import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as zf:
+    for root, _, names in os.walk(src):
+        for n in names:
+            full = os.path.join(root, n)
+            rel = os.path.relpath(full, src)
+            zf.write(full, rel)
+`,
+        dir,
+        outPath,
+      ],
+      { stdio: 'pipe' },
+    );
+    return fs.readFileSync(outPath);
+  } finally {
+    fs.rmSync(outPath, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('x86_64 Android dev tools: xq, jq, just, adb/fastboot platform-tools, ktlint, bundletool, apktool, jadx, uber-apk-signer', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-anddev-x86-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+
+  const xqTar = makeTarGz({
+    xq: { content: makeFakeExecutable('xq', '1.5.1'), mode: 0o755 },
+  });
+  const justTar = makeTarGz({
+    just: { content: makeFakeExecutable('just', '1.40.0'), mode: 0o755 },
+  });
+  const platformToolsZip = makeZip({
+    'platform-tools/adb': { content: makeFakeExecutable('adb', '35.0.2'), mode: 0o755 },
+    'platform-tools/fastboot': { content: makeFakeExecutable('fastboot', '35.0.2'), mode: 0o755 },
+  });
+  const jadxZip = makeZip({
+    'bin/jadx': { content: makeFakeExecutable('jadx', '1.5.2'), mode: 0o755 },
+    'lib/jadx-core.jar': { content: 'FAKEJAR' },
+  });
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (
+      _req,
+      res,
+    ) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (
+      _req,
+      res,
+    ) => {
+      res.writeHead(200);
+      res.end(
+        [
+          `linux-x86_64\tjq\t${srv.baseUrl}/assets/jq-linux-amd64`,
+          `linux-x86_64\txq\t${srv.baseUrl}/assets/xq.tar.gz`,
+          `linux-x86_64\tjust\t${srv.baseUrl}/assets/just.tar.gz`,
+          `linux-x86_64\tadb\t${srv.baseUrl}/assets/platform-tools.zip`,
+          `linux-x86_64\tktlint\t${srv.baseUrl}/assets/ktlint`,
+          `linux-x86_64\tbundletool\t${srv.baseUrl}/assets/bundletool.jar`,
+          `linux-x86_64\tapktool\t${srv.baseUrl}/assets/apktool.jar`,
+          `linux-x86_64\tjadx\t${srv.baseUrl}/assets/jadx.zip`,
+          `linux-x86_64\tuber-apk-signer\t${srv.baseUrl}/assets/uber-apk-signer.jar`,
+        ].join('\n') + '\n',
+      );
+    },
+    '/assets/jq-linux-amd64': (_req, res) => {
+      res.writeHead(200);
+      res.end(makeFakeExecutable('jq', '1.8.1'));
+    },
+    '/assets/xq.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(xqTar);
+    },
+    '/assets/just.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(justTar);
+    },
+    '/assets/platform-tools.zip': (_req, res) => {
+      res.writeHead(200);
+      res.end(platformToolsZip);
+    },
+    '/assets/ktlint': (_req, res) => {
+      res.writeHead(200);
+      res.end(makeFakeExecutable('ktlint', '1.5.0'));
+    },
+    '/assets/bundletool.jar': (_req, res) => {
+      res.writeHead(200);
+      res.end('FAKE_BUNDLETOOL_JAR');
+    },
+    '/assets/apktool.jar': (_req, res) => {
+      res.writeHead(200);
+      res.end('FAKE_APKTOOL_JAR');
+    },
+    '/assets/jadx.zip': (_req, res) => {
+      res.writeHead(200);
+      res.end(jadxZip);
+    },
+    '/assets/uber-apk-signer.jar': (_req, res) => {
+      res.writeHead(200);
+      res.end('FAKE_UBER_SIGNER_JAR');
+    },
+  });
+
+  try {
+    const res = await runInstall(
+      ['--only', 'jq,xq,just,adb,ktlint,bundletool,apktool,jadx,uber-apk-signer'],
+      {
+        HOME: tmpHome,
+        BIN_DIR: binDir,
+        LIB_DIR: libDir,
+        GITHUB_BASE: srv.baseUrl,
+        GITHUB_API_BASE: srv.baseUrl,
+      },
+    );
+    assert.equal(res.exitCode, 0, res.stderr);
+
+    assert.equal(
+      execFileSync(path.join(binDir, 'jq'), ['--version'], { encoding: 'utf8' }).trim(),
+      'jq 1.8.1',
+    );
+    assert.equal(
+      execFileSync(path.join(binDir, 'xq'), ['--version'], { encoding: 'utf8' }).trim(),
+      'xq 1.5.1',
+    );
+    assert.equal(
+      execFileSync(path.join(binDir, 'just'), ['--version'], { encoding: 'utf8' }).trim(),
+      'just 1.40.0',
+    );
+    assert.equal(
+      execFileSync(path.join(binDir, 'adb'), ['--version'], { encoding: 'utf8' }).trim(),
+      'adb 35.0.2',
+    );
+    assert.equal(
+      execFileSync(path.join(binDir, 'fastboot'), ['--version'], { encoding: 'utf8' }).trim(),
+      'fastboot 35.0.2',
+    );
+    assert.equal(
+      execFileSync(path.join(binDir, 'ktlint'), ['--version'], { encoding: 'utf8' }).trim(),
+      'ktlint 1.5.0',
+    );
+    assert.equal(
+      execFileSync(path.join(binDir, 'jadx'), ['--version'], { encoding: 'utf8' }).trim(),
+      'jadx 1.5.2',
+    );
+    // JAR wrappers and underlying JAR archives installed
+    for (const jarCmd of ['bundletool', 'apktool', 'uber-apk-signer']) {
+      assert.equal(fs.existsSync(path.join(binDir, jarCmd)), true, `missing ${jarCmd} wrapper`);
+      assert.equal(
+        fs.existsSync(path.join(tmpHome, '.local', 'lib', 'jars', `${jarCmd}.jar`)),
+        true,
+        `missing ${jarCmd}.jar`,
+      );
+    }
+
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    assert.match(checkRes.stdout, /OK\txq\s+/);
+    assert.match(checkRes.stdout, /OK\tadb\s+/);
+    assert.match(checkRes.stdout, /OK\tbundletool\s+/);
+    assert.match(checkRes.stdout, /OK\tjadx\s+/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('Android aarch64 --android-dev installs native Termux Android SDK packages (android-tools, aapt2, apksigner, sqlite) + xq + JVM wrappers', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-anddev-arm-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+  const prefixDir = path.join(tmpHome, 'usr');
+  const prefixBin = path.join(prefixDir, 'bin');
+  const shimDir = path.join(tmpHome, 'shims');
+  const pkgInstalledLog = path.join(tmpHome, 'pkg_installed.log');
+  fs.mkdirSync(prefixBin, { recursive: true });
+  fs.mkdirSync(shimDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(shimDir, 'uname'),
+    `#!/usr/bin/env bash
+case "$1" in
+  -m) echo "aarch64" ;;
+  -o) echo "Android" ;;
+  *) /usr/bin/uname "$@" ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  fs.writeFileSync(
+    path.join(shimDir, 'apt-cache'),
+    `#!/usr/bin/env bash
+if [ "$1" = "show" ]; then
+  shift
+  for p in "$@"; do
+    case "$p" in
+      ripgrep|fd|tokei|eza|uv|sd|yq|jq|just|difftastic|ast-grep|ruff|hyperfine|bat|git-delta|android-tools|aapt2|apksigner|sqlite)
+        echo "Package: $p"
+        ;;
+    esac
+  done
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  fs.writeFileSync(
+    path.join(shimDir, 'pkg'),
+    `#!/usr/bin/env bash
+if [ "$1" = "install" ]; then
+  shift
+  for p in "$@"; do
+    [ "$p" = "-y" ] && continue
+    echo "$p" >> "${pkgInstalledLog}"
+    cmd="$p"
+    case "$p" in
+      ripgrep) cmd="rg" ;;
+      difftastic) cmd="difft" ;;
+      git-delta) cmd="delta" ;;
+      android-tools) cmd="adb" ;;
+      sqlite) cmd="sqlite3" ;;
+    esac
+    printf '#!/usr/bin/env bash\\necho "%s pkg-android"\\n' "$cmd" > "${prefixBin}/$cmd"
+    chmod +x "${prefixBin}/$cmd"
+  done
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  const rtkTar = makeTarGz({
+    rtk: { content: makeFakeExecutable('rtk', '0.10.0-musl'), mode: 0o755 },
+  });
+  const xqTar = makeTarGz({
+    xq: { content: makeFakeExecutable('xq', '1.5.1-arm64'), mode: 0o755 },
+  });
+  const jadxZip = makeZip({
+    'bin/jadx': { content: makeFakeExecutable('jadx', '1.5.2'), mode: 0o755 },
+  });
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (
+      _req,
+      res,
+    ) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (
+      _req,
+      res,
+    ) => {
+      res.writeHead(200);
+      res.end(
+        [
+          `android-aarch64\trtk\t${srv.baseUrl}/assets/rtk.tar.gz`,
+          `android-aarch64\txq\t${srv.baseUrl}/assets/xq.tar.gz`,
+          `android-aarch64\tktlint\t${srv.baseUrl}/assets/ktlint`,
+          `android-aarch64\tbundletool\t${srv.baseUrl}/assets/bundletool.jar`,
+          `android-aarch64\tapktool\t${srv.baseUrl}/assets/apktool.jar`,
+          `android-aarch64\tjadx\t${srv.baseUrl}/assets/jadx.zip`,
+          `android-aarch64\tuber-apk-signer\t${srv.baseUrl}/assets/uber-apk-signer.jar`,
+        ].join('\n') + '\n',
+      );
+    },
+    '/assets/rtk.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(rtkTar);
+    },
+    '/assets/xq.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(xqTar);
+    },
+    '/assets/ktlint': (_req, res) => {
+      res.writeHead(200);
+      res.end(makeFakeExecutable('ktlint', '1.5.0'));
+    },
+    '/assets/bundletool.jar': (_req, res) => {
+      res.writeHead(200);
+      res.end('FAKE_BUNDLETOOL_JAR');
+    },
+    '/assets/apktool.jar': (_req, res) => {
+      res.writeHead(200);
+      res.end('FAKE_APKTOOL_JAR');
+    },
+    '/assets/jadx.zip': (_req, res) => {
+      res.writeHead(200);
+      res.end(jadxZip);
+    },
+    '/assets/uber-apk-signer.jar': (_req, res) => {
+      res.writeHead(200);
+      res.end('FAKE_UBER_SIGNER_JAR');
+    },
+  });
+
+  try {
+    const res = await runInstall(['--android-dev'], {
+      HOME: tmpHome,
+      PREFIX: prefixDir,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${prefixBin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.match(res.stdout, /antigravity-cloud-tools \(android-dev, android-aarch64\) installed/);
+
+    const installedPkgs = fs.readFileSync(pkgInstalledLog, 'utf8').trim().split('\n');
+    for (const expectedPkg of ['android-tools', 'aapt2', 'apksigner', 'sqlite', 'jq', 'just', 'hyperfine', 'bat', 'git-delta']) {
+      assert.equal(installedPkgs.includes(expectedPkg), true, `expected pkg ${expectedPkg}`);
+    }
+    // Non-pkg Android dev tools downloaded & symlinked into $PREFIX/bin
+    assert.equal(
+      execFileSync(path.join(prefixBin, 'xq'), ['--version'], { encoding: 'utf8' }).trim(),
+      'xq 1.5.1-arm64',
+    );
+    assert.equal(fs.lstatSync(path.join(prefixBin, 'bundletool')).isSymbolicLink(), true);
+    assert.equal(fs.lstatSync(path.join(prefixBin, 'apktool')).isSymbolicLink(), true);
+    assert.equal(fs.lstatSync(path.join(prefixBin, 'jadx')).isSymbolicLink(), true);
+    assert.equal(fs.lstatSync(path.join(prefixBin, 'uber-apk-signer')).isSymbolicLink(), true);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('x86_64 full-tier utility toolbox: mlr, ouch, fx, xh, websocat, gh, lazygit, gitleaks, gdu (gdu_linux_amd64), btm, fzf, tldr, age (+age-keygen), sops, step, mkcert', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-toolbox-x86-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+
+  const mlrTar = makeTarGz({ 'miller-6.13/mlr': { content: makeFakeExecutable('mlr', '6.13.0'), mode: 0o755 } });
+  const ouchTar = makeTarGz({ 'ouch-x86_64/ouch': { content: makeFakeExecutable('ouch', '0.6.1'), mode: 0o755 } });
+  const xhTar = makeTarGz({ 'xh-0.24/xh': { content: makeFakeExecutable('xh', '0.24.0'), mode: 0o755 } });
+  const ghTar = makeTarGz({ 'gh_2.67/bin/gh': { content: makeFakeExecutable('gh', '2.67.0'), mode: 0o755 } });
+  const lazygitTar = makeTarGz({ lazygit: { content: makeFakeExecutable('lazygit', '0.47.0'), mode: 0o755 } });
+  const gitleaksTar = makeTarGz({ gitleaks: { content: makeFakeExecutable('gitleaks', '8.24.0'), mode: 0o755 } });
+  const gduTar = makeTarGz({ gdu_linux_amd64: { content: makeFakeExecutable('gdu', '5.30.0'), mode: 0o755 } });
+  const btmTar = makeTarGz({ btm: { content: makeFakeExecutable('btm', '0.10.2'), mode: 0o755 } });
+  const fzfTar = makeTarGz({ fzf: { content: makeFakeExecutable('fzf', '0.60.0'), mode: 0o755 } });
+  const ageTar = makeTarGz({
+    'age/age': { content: makeFakeExecutable('age', '1.2.1'), mode: 0o755 },
+    'age/age-keygen': { content: makeFakeExecutable('age-keygen', '1.2.1'), mode: 0o755 },
+  });
+  const stepTar = makeTarGz({ 'step_0.28/bin/step': { content: makeFakeExecutable('step', '0.28.0'), mode: 0o755 } });
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end(
+        [
+          `linux-x86_64\tmlr\t${srv.baseUrl}/assets/miller.tar.gz`,
+          `linux-x86_64\touch\t${srv.baseUrl}/assets/ouch.tar.gz`,
+          `linux-x86_64\tfx\t${srv.baseUrl}/assets/fx_linux_amd64`,
+          `linux-x86_64\txh\t${srv.baseUrl}/assets/xh.tar.gz`,
+          `linux-x86_64\twebsocat\t${srv.baseUrl}/assets/websocat.x86_64-unknown-linux-musl`,
+          `linux-x86_64\tgh\t${srv.baseUrl}/assets/gh.tar.gz`,
+          `linux-x86_64\tlazygit\t${srv.baseUrl}/assets/lazygit.tar.gz`,
+          `linux-x86_64\tgitleaks\t${srv.baseUrl}/assets/gitleaks.tar.gz`,
+          `linux-x86_64\tgdu\t${srv.baseUrl}/assets/gdu_linux_amd64.tgz`,
+          `linux-x86_64\tbtm\t${srv.baseUrl}/assets/bottom.tar.gz`,
+          `linux-x86_64\tfzf\t${srv.baseUrl}/assets/fzf.tar.gz`,
+          `linux-x86_64\ttldr\t${srv.baseUrl}/assets/tealdeer-linux-x86_64-musl`,
+          `linux-x86_64\tage\t${srv.baseUrl}/assets/age.tar.gz`,
+          `linux-x86_64\tsops\t${srv.baseUrl}/assets/sops-v3.9.linux.amd64`,
+          `linux-x86_64\tstep\t${srv.baseUrl}/assets/step.tar.gz`,
+          `linux-x86_64\tmkcert\t${srv.baseUrl}/assets/mkcert-v1.4-linux-amd64`,
+        ].join('\n') + '\n',
+      );
+    },
+    '/assets/miller.tar.gz': (_req, res) => { res.writeHead(200); res.end(mlrTar); },
+    '/assets/ouch.tar.gz': (_req, res) => { res.writeHead(200); res.end(ouchTar); },
+    '/assets/fx_linux_amd64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('fx', '35.0.0')); },
+    '/assets/xh.tar.gz': (_req, res) => { res.writeHead(200); res.end(xhTar); },
+    '/assets/websocat.x86_64-unknown-linux-musl': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('websocat', '1.14.0')); },
+    '/assets/gh.tar.gz': (_req, res) => { res.writeHead(200); res.end(ghTar); },
+    '/assets/lazygit.tar.gz': (_req, res) => { res.writeHead(200); res.end(lazygitTar); },
+    '/assets/gitleaks.tar.gz': (_req, res) => { res.writeHead(200); res.end(gitleaksTar); },
+    '/assets/gdu_linux_amd64.tgz': (_req, res) => { res.writeHead(200); res.end(gduTar); },
+    '/assets/bottom.tar.gz': (_req, res) => { res.writeHead(200); res.end(btmTar); },
+    '/assets/fzf.tar.gz': (_req, res) => { res.writeHead(200); res.end(fzfTar); },
+    '/assets/tealdeer-linux-x86_64-musl': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('tldr', '1.7.1')); },
+    '/assets/age.tar.gz': (_req, res) => { res.writeHead(200); res.end(ageTar); },
+    '/assets/sops-v3.9.linux.amd64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('sops', '3.9.4')); },
+    '/assets/step.tar.gz': (_req, res) => { res.writeHead(200); res.end(stepTar); },
+    '/assets/mkcert-v1.4-linux-amd64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('mkcert', '1.4.4')); },
+  });
+
+  try {
+    const res = await runInstall(
+      ['--only', 'mlr,ouch,fx,xh,websocat,gh,lazygit,gitleaks,gdu,btm,fzf,tldr,age,sops,step,mkcert'],
+      {
+        HOME: tmpHome,
+        BIN_DIR: binDir,
+        LIB_DIR: libDir,
+        GITHUB_BASE: srv.baseUrl,
+        GITHUB_API_BASE: srv.baseUrl,
+      },
+    );
+    assert.equal(res.exitCode, 0, res.stderr);
+
+    assert.equal(execFileSync(path.join(binDir, 'mlr'), ['--version'], { encoding: 'utf8' }).trim(), 'mlr 6.13.0');
+    assert.equal(execFileSync(path.join(binDir, 'gdu'), ['--version'], { encoding: 'utf8' }).trim(), 'gdu 5.30.0');
+    assert.equal(execFileSync(path.join(binDir, 'tldr'), ['--version'], { encoding: 'utf8' }).trim(), 'tldr 1.7.1');
+    assert.equal(execFileSync(path.join(binDir, 'age'), ['--version'], { encoding: 'utf8' }).trim(), 'age 1.2.1');
+    assert.equal(execFileSync(path.join(binDir, 'age-keygen'), ['--version'], { encoding: 'utf8' }).trim(), 'age-keygen 1.2.1');
+    assert.equal(execFileSync(path.join(binDir, 'step'), ['--version'], { encoding: 'utf8' }).trim(), 'step 0.28.0');
+    assert.equal(execFileSync(path.join(binDir, 'mkcert'), ['--version'], { encoding: 'utf8' }).trim(), 'mkcert 1.4.4');
+
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    assert.match(checkRes.stdout, /OK\tmlr\s+/);
+    assert.match(checkRes.stdout, /OK\tgdu\s+/);
+    assert.match(checkRes.stdout, /OK\ttldr\s+/);
+    assert.match(checkRes.stdout, /OK\tage-keygen\s+/);
+    assert.match(checkRes.stdout, /OK\tstep\s+/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('Android aarch64 batches Termux packages (miller, bottom, tealdeer, lazygit, gitleaks, fzf, xh, age, sops) alongside static ARM64 binaries (fx, websocat, step, mkcert)', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-toolbox-arm-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+  const prefixDir = path.join(tmpHome, 'usr');
+  const prefixBin = path.join(prefixDir, 'bin');
+  const shimDir = path.join(tmpHome, 'shims');
+  const pkgInstalledLog = path.join(tmpHome, 'pkg_installed.log');
+  fs.mkdirSync(prefixBin, { recursive: true });
+  fs.mkdirSync(shimDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(shimDir, 'uname'),
+    `#!/usr/bin/env bash
+case "$1" in
+  -m) echo "aarch64" ;;
+  -o) echo "Android" ;;
+  *) /usr/bin/uname "$@" ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  fs.writeFileSync(
+    path.join(shimDir, 'apt-cache'),
+    `#!/usr/bin/env bash
+if [ "$1" = "show" ]; then
+  shift
+  for p in "$@"; do
+    case "$p" in
+      miller|bottom|tealdeer|lazygit|gitleaks|fzf|xh|age|sops)
+        echo "Package: $p"
+        ;;
+    esac
+  done
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  fs.writeFileSync(
+    path.join(shimDir, 'pkg'),
+    `#!/usr/bin/env bash
+if [ "$1" = "install" ]; then
+  shift
+  for p in "$@"; do
+    [ "$p" = "-y" ] && continue
+    echo "$p" >> "${pkgInstalledLog}"
+    cmd="$p"
+    case "$p" in
+      miller) cmd="mlr" ;;
+      bottom) cmd="btm" ;;
+      tealdeer) cmd="tldr" ;;
+    esac
+    printf '#!/usr/bin/env bash\\necho "%s pkg-android"\\n' "$cmd" > "${prefixBin}/$cmd"
+    chmod +x "${prefixBin}/$cmd"
+  done
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  const stepTar = makeTarGz({ 'step_0.28/bin/step': { content: makeFakeExecutable('step', '0.28.0-arm64'), mode: 0o755 } });
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end(
+        [
+          `android-aarch64\tfx\t${srv.baseUrl}/assets/fx_linux_arm64`,
+          `android-aarch64\twebsocat\t${srv.baseUrl}/assets/websocat.aarch64-unknown-linux-musl`,
+          `android-aarch64\tstep\t${srv.baseUrl}/assets/step-arm64.tar.gz`,
+          `android-aarch64\tmkcert\t${srv.baseUrl}/assets/mkcert-v1.4-linux-arm64`,
+        ].join('\n') + '\n',
+      );
+    },
+    '/assets/fx_linux_arm64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('fx', '35.0.0-arm64')); },
+    '/assets/websocat.aarch64-unknown-linux-musl': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('websocat', '1.14.0-arm64')); },
+    '/assets/step-arm64.tar.gz': (_req, res) => { res.writeHead(200); res.end(stepTar); },
+    '/assets/mkcert-v1.4-linux-arm64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('mkcert', '1.4.4-arm64')); },
+  });
+
+  try {
+    const res = await runInstall(
+      ['--only', 'mlr,btm,tldr,lazygit,gitleaks,fzf,xh,age,sops,fx,websocat,step,mkcert'],
+      {
+        HOME: tmpHome,
+        PREFIX: prefixDir,
+        BIN_DIR: binDir,
+        LIB_DIR: libDir,
+        PATH: `${shimDir}:${prefixBin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        GITHUB_BASE: srv.baseUrl,
+        GITHUB_API_BASE: srv.baseUrl,
+      },
+    );
+    assert.equal(res.exitCode, 0, res.stderr);
+
+    const installedPkgs = fs.readFileSync(pkgInstalledLog, 'utf8').trim().split('\n');
+    for (const expectedPkg of ['miller', 'bottom', 'tealdeer', 'lazygit', 'gitleaks', 'fzf', 'xh', 'age', 'sops']) {
+      assert.equal(installedPkgs.includes(expectedPkg), true, `expected pkg ${expectedPkg}`);
+    }
+    assert.equal(
+      execFileSync(path.join(prefixBin, 'websocat'), ['--version'], { encoding: 'utf8' }).trim(),
+      'websocat 1.14.0-arm64',
+    );
+    assert.equal(fs.lstatSync(path.join(prefixBin, 'fx')).isSymbolicLink(), true);
+    assert.equal(fs.lstatSync(path.join(prefixBin, 'step')).isSymbolicLink(), true);
+    assert.equal(fs.lstatSync(path.join(prefixBin, 'mkcert')).isSymbolicLink(), true);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('x86_64 ultra-lightweight CLIs: single-file .gz (taplo), zip (fend), tar.gz (hexyl, pastel, grex, tspin, qrtool, rip), standalone (shfmt, oha)', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-ultralight-x86-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+
+  const taploGz = zlib.gzipSync(Buffer.from(makeFakeExecutable('taplo', '0.9.3'), 'utf8'));
+  const hexylTar = makeTarGz({ 'hexyl-0.16/hexyl': { content: makeFakeExecutable('hexyl', '0.16.0'), mode: 0o755 } });
+  const pastelTar = makeTarGz({ 'pastel-0.10/pastel': { content: makeFakeExecutable('pastel', '0.10.0'), mode: 0o755 } });
+  const grexTar = makeTarGz({ grex: { content: makeFakeExecutable('grex', '1.4.5'), mode: 0o755 } });
+  const tspinTar = makeTarGz({ tspin: { content: makeFakeExecutable('tspin', '4.0.0'), mode: 0o755 } });
+  const qrtoolTar = makeTarGz({ 'qrtool-0.13/qrtool': { content: makeFakeExecutable('qrtool', '0.13.2'), mode: 0o755 } });
+  const ripTar = makeTarGz({ rip: { content: makeFakeExecutable('rip', '0.9.4'), mode: 0o755 } });
+  const fendZip = makeZip({ fend: { content: makeFakeExecutable('fend', '1.5.6'), mode: 0o755 } });
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end(
+        [
+          `linux-x86_64\ttaplo\t${srv.baseUrl}/assets/taplo-linux-x86_64.gz`,
+          `linux-x86_64\thexyl\t${srv.baseUrl}/assets/hexyl.tar.gz`,
+          `linux-x86_64\tpastel\t${srv.baseUrl}/assets/pastel.tar.gz`,
+          `linux-x86_64\tgrex\t${srv.baseUrl}/assets/grex.tar.gz`,
+          `linux-x86_64\ttspin\t${srv.baseUrl}/assets/tailspin.tar.gz`,
+          `linux-x86_64\tqrtool\t${srv.baseUrl}/assets/qrtool.tar.gz`,
+          `linux-x86_64\trip\t${srv.baseUrl}/assets/rip2.tar.gz`,
+          `linux-x86_64\tfend\t${srv.baseUrl}/assets/fend.zip`,
+          `linux-x86_64\tshfmt\t${srv.baseUrl}/assets/shfmt_v3.10_linux_amd64`,
+          `linux-x86_64\toha\t${srv.baseUrl}/assets/oha-linux-amd64`,
+        ].join('\n') + '\n',
+      );
+    },
+    '/assets/taplo-linux-x86_64.gz': (_req, res) => { res.writeHead(200); res.end(taploGz); },
+    '/assets/hexyl.tar.gz': (_req, res) => { res.writeHead(200); res.end(hexylTar); },
+    '/assets/pastel.tar.gz': (_req, res) => { res.writeHead(200); res.end(pastelTar); },
+    '/assets/grex.tar.gz': (_req, res) => { res.writeHead(200); res.end(grexTar); },
+    '/assets/tailspin.tar.gz': (_req, res) => { res.writeHead(200); res.end(tspinTar); },
+    '/assets/qrtool.tar.gz': (_req, res) => { res.writeHead(200); res.end(qrtoolTar); },
+    '/assets/rip2.tar.gz': (_req, res) => { res.writeHead(200); res.end(ripTar); },
+    '/assets/fend.zip': (_req, res) => { res.writeHead(200); res.end(fendZip); },
+    '/assets/shfmt_v3.10_linux_amd64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('shfmt', '3.10.0')); },
+    '/assets/oha-linux-amd64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('oha', '1.8.0')); },
+  });
+
+  try {
+    const res = await runInstall(
+      ['--only', 'taplo,hexyl,pastel,grex,tspin,qrtool,rip,fend,shfmt,oha'],
+      {
+        HOME: tmpHome,
+        BIN_DIR: binDir,
+        LIB_DIR: libDir,
+        GITHUB_BASE: srv.baseUrl,
+        GITHUB_API_BASE: srv.baseUrl,
+      },
+    );
+    assert.equal(res.exitCode, 0, res.stderr);
+
+    assert.equal(execFileSync(path.join(binDir, 'taplo'), ['--version'], { encoding: 'utf8' }).trim(), 'taplo 0.9.3');
+    assert.equal(execFileSync(path.join(binDir, 'hexyl'), ['--version'], { encoding: 'utf8' }).trim(), 'hexyl 0.16.0');
+    assert.equal(execFileSync(path.join(binDir, 'fend'), ['--version'], { encoding: 'utf8' }).trim(), 'fend 1.5.6');
+    assert.equal(execFileSync(path.join(binDir, 'tspin'), ['--version'], { encoding: 'utf8' }).trim(), 'tspin 4.0.0');
+    assert.equal(execFileSync(path.join(binDir, 'qrtool'), ['--version'], { encoding: 'utf8' }).trim(), 'qrtool 0.13.2');
+    assert.equal(execFileSync(path.join(binDir, 'rip'), ['--version'], { encoding: 'utf8' }).trim(), 'rip 0.9.4');
+    assert.equal(execFileSync(path.join(binDir, 'shfmt'), ['--version'], { encoding: 'utf8' }).trim(), 'shfmt 3.10.0');
+    assert.equal(execFileSync(path.join(binDir, 'oha'), ['--version'], { encoding: 'utf8' }).trim(), 'oha 1.8.0');
+
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    assert.match(checkRes.stdout, /OK\ttaplo\s+/);
+    assert.match(checkRes.stdout, /OK\thexyl\s+/);
+    assert.match(checkRes.stdout, /OK\ttspin\s+/);
+    assert.match(checkRes.stdout, /OK\trip\s+/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+
+
 

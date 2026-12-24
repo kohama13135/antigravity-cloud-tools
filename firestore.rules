@@ -1,0 +1,277 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwnerUid(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function parentPlanExistsAndOwned(userId) {
+      return exists(/databases/$(database)/documents/growthPlans/$(userId))
+        && get(/databases/$(database)/documents/growthPlans/$(userId)).data.ownerUid == request.auth.uid;
+    }
+
+    // --- Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+    function isValidGrowthPlan(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'toolName', 'commandName', 'tagline',
+          'problemBefore', 'solutionAfter', 'repoUrl', 'installCommand',
+          'targetEnvs', 'monthlyInstallGoal', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'toolName', 'commandName', 'tagline',
+          'problemBefore', 'solutionAfter', 'repoUrl', 'installCommand',
+          'targetEnvs', 'monthlyInstallGoal', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.toolName is string && data.toolName.size() >= 1 && data.toolName.size() <= 100
+        && data.commandName is string && data.commandName.size() >= 1 && data.commandName.size() <= 60
+        && data.tagline is string && data.tagline.size() <= 240
+        && data.problemBefore is string && data.problemBefore.size() <= 400
+        && data.solutionAfter is string && data.solutionAfter.size() <= 400
+        && data.repoUrl is string && data.repoUrl.size() <= 240
+        && data.installCommand is string && data.installCommand.size() <= 400
+        && data.targetEnvs is string && data.targetEnvs.size() <= 160
+        && data.monthlyInstallGoal is number && data.monthlyInstallGoal >= 0 && data.monthlyInstallGoal <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPillar(pillar) {
+      return pillar is string
+        && pillar.size() <= 32
+        && pillar in ['distribution', 'discoverability', 'jp_community', 'global_community', 'viral_loop'];
+    }
+
+    function isValidStatus(status) {
+      return status is string
+        && status.size() <= 20
+        && status in ['todo', 'in_progress', 'done', 'paused'];
+    }
+
+    function isValidCheckedStepIds(steps) {
+      return steps is list
+        && steps.size() <= 15
+        && (steps.size() == 0 || (steps[0] is string && steps[0].size() <= 80));
+    }
+
+    function isValidCustomSteps(steps) {
+      return steps is list
+        && steps.size() <= 10
+        && (steps.size() == 0 || (steps[0] is string && steps[0].size() <= 200));
+    }
+
+    function isValidGrowthTactic(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'tacticId', 'title', 'pillar', 'channel',
+          'impact', 'effort', 'week', 'status', 'summary', 'pitfall',
+          'notes', 'checkedStepIds', 'customSteps', 'isCustom',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'tacticId', 'title', 'pillar', 'channel',
+          'impact', 'effort', 'week', 'status', 'summary', 'pitfall',
+          'notes', 'checkedStepIds', 'customSteps', 'isCustom',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.tacticId) && data.tacticId.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isValidPillar(data.pillar)
+        && data.channel is string && data.channel.size() >= 1 && data.channel.size() <= 80
+        && data.impact is int && data.impact >= 1 && data.impact <= 5
+        && data.effort is int && data.effort >= 1 && data.effort <= 5
+        && data.week is int && data.week >= 1 && data.week <= 4
+        && isValidStatus(data.status)
+        && data.summary is string && data.summary.size() <= 500
+        && data.pitfall is string && data.pitfall.size() <= 400
+        && data.notes is string && data.notes.size() <= 2000
+        && isValidCheckedStepIds(data.checkedStepIds)
+        && isValidCustomSteps(data.customSteps)
+        && data.isCustom is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMetricEntry(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'date', 'weeklyInstalls', 'githubStars',
+          'highlight', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'date', 'weeklyInstalls', 'githubStars',
+          'highlight', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.weeklyInstalls is number && data.weeklyInstalls >= 0 && data.weeklyInstalls <= 10000000
+        && data.githubStars is number && data.githubStars >= 0 && data.githubStars <= 10000000
+        && data.highlight is string && data.highlight.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /growthPlans/{userId} ---
+    match /growthPlans/{userId} {
+      allow get: if isOwnerUid(userId)
+        && isValidId(userId)
+        && (resource == null || existing().ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isOwnerUid(userId)
+        && isValidId(userId)
+        && isValidGrowthPlan(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isOwnerUid(userId)
+        && isValidId(userId)
+        && existing().ownerUid == request.auth.uid
+        && isValidGrowthPlan(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'toolName', 'commandName', 'tagline', 'problemBefore',
+          'solutionAfter', 'repoUrl', 'installCommand', 'targetEnvs',
+          'monthlyInstallGoal', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isOwnerUid(userId)
+        && isValidId(userId)
+        && existing().ownerUid == request.auth.uid;
+
+      // --- Subcollection: /growthPlans/{userId}/tactics/{tacticId} ---
+      match /tactics/{tacticId} {
+        allow get: if isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(tacticId)
+          && (resource == null || existing().ownerUid == request.auth.uid)
+          && parentPlanExistsAndOwned(userId);
+
+        allow list: if isOwnerUid(userId)
+          && isValidId(userId)
+          && existing().ownerUid == request.auth.uid
+          && parentPlanExistsAndOwned(userId);
+
+        allow create: if isVerifiedUser()
+          && isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(tacticId)
+          && isValidGrowthTactic(incoming())
+          && incoming().tacticId == tacticId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentPlanExistsAndOwned(userId);
+
+        allow update: if isVerifiedUser()
+          && isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(tacticId)
+          && existing().ownerUid == request.auth.uid
+          && isValidGrowthTactic(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().tacticId == existing().tacticId
+          && incoming().isCustom == existing().isCustom
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Update execution progress, checklist, or notes
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'checkedStepIds', 'notes', 'week', 'updatedAt'
+            ])
+            ||
+            // Action: Edit tactic definition & priority
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'pillar', 'channel', 'impact', 'effort', 'week',
+              'status', 'summary', 'pitfall', 'notes', 'checkedStepIds',
+              'customSteps', 'updatedAt'
+            ])
+          )
+          && parentPlanExistsAndOwned(userId);
+
+        allow delete: if isVerifiedUser()
+          && isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(tacticId)
+          && existing().ownerUid == request.auth.uid
+          && parentPlanExistsAndOwned(userId);
+      }
+
+      // --- Subcollection: /growthPlans/{userId}/metrics/{entryId} ---
+      match /metrics/{entryId} {
+        allow get: if isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && (resource == null || existing().ownerUid == request.auth.uid)
+          && parentPlanExistsAndOwned(userId);
+
+        allow list: if isOwnerUid(userId)
+          && isValidId(userId)
+          && existing().ownerUid == request.auth.uid
+          && parentPlanExistsAndOwned(userId);
+
+        allow create: if isVerifiedUser()
+          && isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidMetricEntry(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentPlanExistsAndOwned(userId);
+
+        allow update: if isVerifiedUser()
+          && isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && existing().ownerUid == request.auth.uid
+          && isValidMetricEntry(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'weeklyInstalls', 'githubStars', 'highlight', 'updatedAt'
+          ])
+          && parentPlanExistsAndOwned(userId);
+
+        allow delete: if isVerifiedUser()
+          && isOwnerUid(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && existing().ownerUid == request.auth.uid
+          && parentPlanExistsAndOwned(userId);
+      }
+    }
+  }
+}

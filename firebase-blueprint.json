@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "GrowthPlan": {
+      "title": "GrowthPlan",
+      "description": "User-owned Android CLI tool profile and install growth targets.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the plan owner."
+        },
+        "toolName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Display name of the Android CLI tool."
+        },
+        "commandName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Primary CLI binary or subcommand name."
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "One-line value proposition for Android developers."
+        },
+        "problemBefore": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Pain point before installing the tool."
+        },
+        "solutionAfter": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Concrete efficiency gain after installing the tool."
+        },
+        "repoUrl": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "GitHub repository URL or owner/repo slug."
+        },
+        "installCommand": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Primary one-liner install command."
+        },
+        "targetEnvs": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Supported platforms such as Android ARM64 Termux, macOS, Linux, CI."
+        },
+        "monthlyInstallGoal": {
+          "type": "number",
+          "description": "Target monthly installs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "toolName",
+        "commandName",
+        "tagline",
+        "problemBefore",
+        "solutionAfter",
+        "repoUrl",
+        "installCommand",
+        "targetEnvs",
+        "monthlyInstallGoal",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GrowthTactic": {
+      "title": "GrowthTactic",
+      "description": "A growth action item, progress status, checklist state, and notes under a user's growth plan.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "tacticId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Stable identifier for built-in or custom tactics."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Concise tactic title."
+        },
+        "pillar": {
+          "type": "string",
+          "enum": [
+            "distribution",
+            "discoverability",
+            "jp_community",
+            "global_community",
+            "viral_loop"
+          ],
+          "description": "Strategic awareness/install pillar."
+        },
+        "channel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Target acquisition channel."
+        },
+        "impact": {
+          "type": "number",
+          "description": "Expected awareness/install impact score (1 to 5)."
+        },
+        "effort": {
+          "type": "number",
+          "description": "Implementation effort score (1 to 5)."
+        },
+        "week": {
+          "type": "number",
+          "description": "Target launch sprint week (1 to 4)."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "todo",
+            "in_progress",
+            "done",
+            "paused"
+          ],
+          "description": "Execution status."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Actionable overview of the tactic."
+        },
+        "pitfall": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Common mistake to avoid."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "User execution notes and URLs."
+        },
+        "checkedStepIds": {
+          "type": "array",
+          "description": "Completed checklist step IDs (max 15)."
+        },
+        "customSteps": {
+          "type": "array",
+          "description": "Checklist steps for custom tactics (max 10)."
+        },
+        "isCustom": {
+          "type": "boolean",
+          "description": "Whether the tactic was created by the user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "tacticId",
+        "title",
+        "pillar",
+        "channel",
+        "impact",
+        "effort",
+        "week",
+        "status",
+        "summary",
+        "pitfall",
+        "notes",
+        "checkedStepIds",
+        "customSteps",
+        "isCustom",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstallMetricEntry": {
+      "title": "InstallMetricEntry",
+      "description": "Weekly install count and GitHub star tracking log entry.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "ISO date YYYY-MM-DD of the weekly log."
+        },
+        "weeklyInstalls": {
+          "type": "number",
+          "description": "Measured installs for the week."
+        },
+        "githubStars": {
+          "type": "number",
+          "description": "Cumulative GitHub stars on the log date."
+        },
+        "highlight": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Notable awareness event or release published that week."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "date",
+        "weeklyInstalls",
+        "githubStars",
+        "highlight",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/growthPlans/{userId}": {
+      "schema": {
+        "$ref": "#/entities/GrowthPlan"
+      },
+      "description": "Owner-scoped Android CLI tool profile and growth goal."
+    },
+    "/growthPlans/{userId}/tactics/{tacticId}": {
+      "schema": {
+        "$ref": "#/entities/GrowthTactic"
+      },
+      "description": "Owner-scoped growth tactics, checklist progress, and notes."
+    },
+    "/growthPlans/{userId}/metrics/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/InstallMetricEntry"
+      },
+      "description": "Owner-scoped weekly install and GitHub star logs."
+    }
+  }
+}

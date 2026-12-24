@@ -49,7 +49,7 @@ type ToolId =
   | 'pptx-peek'
   | 'xlsx-peek';
 
-type ViewMode = 'workbench' | 'api' | 'install';
+type ViewMode = 'install' | 'workbench' | 'api';
 
 interface ToolMeta {
   id: ToolId;
@@ -207,7 +207,7 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 export default function App() {
-  const [view, setView] = useState<ViewMode>('workbench');
+  const [view, setView] = useState<ViewMode>('install');
   const [activeTool, setActiveTool] = useState<ToolId>('peek-data');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -519,10 +519,10 @@ export default function App() {
             {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
           <a
-            href="#workbench"
+            href="#install"
             onClick={(e) => {
               e.preventDefault();
-              setView('workbench');
+              setView('install');
             }}
             className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
@@ -531,6 +531,17 @@ export default function App() {
         </div>
 
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <button
+            type="button"
+            onClick={() => setView('install')}
+            className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+              view === 'install'
+                ? 'text-slate-900 border-teal-700'
+                : 'border-transparent hover:text-slate-900'
+            }`}
+          >
+            Install Builder
+          </button>
           <button
             type="button"
             onClick={() => setView('workbench')}
@@ -552,17 +563,6 @@ export default function App() {
             }`}
           >
             API Endpoints
-          </button>
-          <button
-            type="button"
-            onClick={() => setView('install')}
-            className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-              view === 'install'
-                ? 'text-slate-900 border-teal-700'
-                : 'border-transparent hover:text-slate-900'
-            }`}
-          >
-            Install Builder
           </button>
         </nav>
 
@@ -600,7 +600,7 @@ export default function App() {
         >
           <div className="p-4 space-y-5">
             <div className="md:hidden flex flex-col gap-1 pb-4 border-b border-slate-200">
-              {(['workbench', 'api', 'install'] as ViewMode[]).map((m) => (
+              {(['install', 'workbench', 'api'] as ViewMode[]).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -612,7 +612,7 @@ export default function App() {
                     view === m ? 'bg-slate-100 text-slate-900' : 'text-slate-600'
                   }`}
                 >
-                  {m === 'workbench' ? 'Workbench' : m === 'api' ? 'API Endpoints' : 'Install Builder'}
+                  {m === 'install' ? 'Install Builder' : m === 'workbench' ? 'Workbench' : 'API Endpoints'}
                 </button>
               ))}
             </div>

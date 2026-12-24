@@ -15,22 +15,23 @@ export PATH="$HOME/.local/bin:$PATH"
 ### Android `aarch64` (`antigravity-android` / Termux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
+# Core + lightweight Android app development CLIs (adb, aapt2, apksigner, sqlite3, xq, jq, just, ktlint, bundletool, apktool, jadx, uber-apk-signer, etc.)
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --android-dev
 ```
 
-- Automatically detects Android Bionic (`aarch64`), installs `python` and available Bionic-native ARM64 packages (`ripgrep`, `fd`, `tokei`, `eza`, `uv`, `sd`, `yq`, `difftastic`, `ast-grep`, `ruff`, `dasel`, `lychee`, `duckdb`) in a single `pkg` batch, and fetches static/musl ARM64 GitHub releases (such as `rtk` and `f2`) without requiring `python3` to resolve release URLs.
+- Automatically detects Android Bionic (`aarch64`), installs `python` and available Bionic-native ARM64 packages (`ripgrep`, `fd`, `tokei`, `eza`, `uv`, `sd`, `yq`, `jq`, `just`, `difftastic`, `ast-grep`, `ruff`, `hyperfine`, `bat`, `git-delta`, `android-tools`, `aapt2`, `apksigner`, `apktool`, `sqlite`, `dasel`, `lychee`, `duckdb`, plus `--full` utilities `miller`, `ouch`, `gron`, `xh`, `grpcurl`, `doggo`, `miniserve`, `croc`, `gh`, `lazygit`, `gitleaks`, `git-cliff`, `dust`, `duf`, `gdu`, `bottom`, `procs`, `fzf`, `zoxide`, `watchexec`, `tealdeer`, `direnv`, `gum`, `age`, `sops`, `hexyl`, `pastel`, `grex`, `taplo`, `shfmt`, `tailspin`, `oha`, `viddy`, `gping`, `glow`, `fend`) in a single `pkg` batch, and fetches static/musl ARM64 & portable JVM releases (`rtk`, `xq`, `ktlint`, `bundletool`, `apktool`, `jadx`, `uber-apk-signer`, `f2`, `fx`, `websocat`, `step`, `mkcert`, `dotenv-linter`, `shellcheck`, `qrtool`, `rip`) in parallel without requiring `python3` to resolve release URLs.
 - Symlinks installed commands into `$PREFIX/bin` (skipping existing `pkg` binaries so nothing is overwritten) so they work immediately in new non-login agent shell sessions without `export PATH=...` (pass `--no-link` to skip).
 - Also creates/updates `~/.profile` and `~/.bashrc` for interactive shells (pass `--no-rc` to skip).
-- Pass `--no-pkg` to skip `pkg` and fetch only static/musl ARM64 binaries from GitHub Releases.
+- Pass `--no-pkg` to skip `pkg` and fetch only static/musl ARM64 & portable JVM binaries from GitHub Releases.
 - Checks executable compatibility before installing to avoid `x86_64` or `glibc`-only binaries on Bionic.
-- Tools without official Linux `aarch64` prebuilts (`mdq`, `htmlq`, `ruplacer`) are cleanly skipped with an info note (install via `cargo install` if needed).
+- Tools without official Linux `aarch64` prebuilts (`mdq`, `htmlq`, `ruplacer`, `jwt`, and Android-only `choose`/`kondo`) are cleanly skipped with an info note (install via `cargo install` if needed).
 
-- Pin a release tag: `... | bash -s -- --core --ref v0.1.0`
+- Pin a release tag: `... | bash -s -- --full --ref v0.1.0`
 - Also install the agent skill (`~/.agents/skills/cloud-token-tools/SKILL.md`): add `--with-skill`
 - Fallback when `curl` piping is restricted:
   ```bash
   git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
-  bash /tmp/antigravity-cloud-tools/install.sh --core
+  bash /tmp/antigravity-cloud-tools/install.sh --full
   ```
 
 ### Windows (Sync Custom Helpers & `ai-kit` from GitHub)
@@ -45,11 +46,12 @@ Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
 
 | Mode | Command | What it installs |
 | :--- | :--- | :--- |
-| **Core** (default) | `bash install.sh --core` | 13 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `yq`, `tokei`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
+| **Core** (default) | `bash install.sh --core` | 13 custom commands + `uv`, `rtk`, `rg`, `fd`, `sd`, `yq`, `jq`, `xq`, `just`, `tokei`, `eza`, `mdq`, `htmlq`, `difft`, `ast-grep` (`sg`), `ruff` |
+| **Android Dev** | `bash install.sh --android-dev` | Core + lightweight Android app dev tools: `adb`/`fastboot`, `aapt2`, `apksigner`, `sqlite3`, `hyperfine`, `bat`, `delta`, `ktlint`, `bundletool`, `apktool`, `jadx`, `uber-apk-signer` |
 | **Slim** | `bash install.sh --slim` | 13 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
 | **Minimal** | `bash install.sh --minimal` | 13 custom commands + `uv`, `rtk` |
-| **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb` |
-| **Selective** | `bash install.sh --only rg,fd,duckdb` | 13 custom commands + specified binaries only |
+| **Full** | `bash install.sh --full` | Android Dev + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb` + 47 static CLIs: **Ultra-Light (~0.7–4 MB)** (`hexyl`, `rip`, `dotenv-linter`, `grex`, `pastel`, `fend`, `tspin`, `qrtool`, `gping`, `taplo`, `shellcheck`, `oha`, `shfmt`, `viddy`, `glow`), **File/Data** (`mlr`, `ouch`, `gron`, `fx`, `choose`), **Network/API** (`xh`, `websocat`, `grpcurl`, `doggo`, `miniserve`, `croc`), **Git/Repo** (`gh`, `lazygit`, `gitleaks`, `git-cliff`, `kondo`), **Disk/System** (`dust`, `duf`, `gdu`, `btm`, `procs`), **Watch/Workflow** (`fzf`, `zoxide`, `watchexec`, `tldr`, `direnv`, `gum`), **Security/Crypto** (`age`/`age-keygen`, `sops`, `jwt`, `step`, `mkcert`) |
+| **Selective** | `bash install.sh --only hexyl,rip,grex,pastel,fend,tspin,qrtool,taplo,shfmt,viddy` | 13 custom commands + specified binaries only |
 
 - Uses single-request all-in-one prebuilt bundles from `bundles-latest` GitHub Release (prefers `.tar.zst` when `zstd` is available, accelerates `.tar.gz` with `pigz` when present, fetches `SHA256SUMS.txt` in parallel, and streams download + SHA256 verification + atomic staging extraction in a single pass). Add `--fast` (`--no-verify`) to stream-extract directly into `BIN_DIR`. Falls back automatically to parallel upstream downloads with header-only release tag resolution, optional `urls.tsv` / `custom-tools.tar.gz` fast paths, and overlapped `pkg` + GitHub downloads on Android.
 - Supports `CURL_USER_AGENT`, `GITHUB_TOKEN`, `GITHUB_BASE`, and `GITHUB_API_BASE` environment variables.
