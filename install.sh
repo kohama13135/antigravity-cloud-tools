@@ -377,6 +377,9 @@ termux_pkg_for() {
     gping)     echo "gping" ;;
     qrtool)    echo "qrtool" ;;
     glow)      echo "glow" ;;
+    biome)     echo "biome2" ;;
+    scc)       echo "scc" ;;
+    oxipng)    echo "oxipng" ;;
     *)         echo "" ;;
   esac
 }
@@ -523,7 +526,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     echo "INSTALLED_MODE=$(tr -d '[:space:]' < "${BIN_DIR}/.installed-mode")"
   fi
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq just tokei eza mdq htmlq difft ast-grep sg ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch gron fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks git-cliff kondo dust duf gdu btm procs fzf zoxide watchexec tldr direnv gum age age-keygen sops jwt step mkcert hexyl pastel grex taplo dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq just tokei eza mdq htmlq difft ast-grep sg ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch gron fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks git-cliff kondo dust duf gdu btm procs fzf zoxide watchexec tldr direnv gum age age-keygen sops jwt step mkcert hexyl pastel grex taplo dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip biome actionlint zizmor osv-scanner typos scc resvg oxipng; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
@@ -551,7 +554,7 @@ TIER_TOOL_SPECS=(
   "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
   "core:sd" "core:yq" "core:jq" "core:xq" "core:just" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
   "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:fastboot" "android-dev:aapt2" "android-dev:apksigner" "android-dev:sqlite3" "android-dev:ktlint" "android-dev:bundletool" "android-dev:apktool" "android-dev:jadx" "android-dev:uber-apk-signer"
-  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dust" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:direnv" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip"
+  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dust" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:direnv" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip" "full:biome" "full:actionlint" "full:zizmor" "full:osv-scanner" "full:typos" "full:scc" "full:resvg" "full:oxipng"
 )
 
 collect_missing_tools() {
@@ -1654,6 +1657,7 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ] && [ "$IS_ANDROID" -eq 1 ] && [ "$HAS_PKG" -eq 
     "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter"
     "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha"
     "full:viddy" "full:gping" "full:qrtool" "full:glow"
+    "full:biome" "full:scc" "full:oxipng"
   )
   for spec in "${TOOL_SPECS[@]}"; do
     tier="${spec%%:*}"
@@ -1962,6 +1966,24 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       spawn_if "$phase" full    qrtool        "sorairolake/qrtool"          'qrtool-.*-aarch64-unknown-linux-musl\.tar\.gz$'        "qrtool" 'qrtool-.*-aarch64-unknown-linux-musl\.tar\.xz$'
       spawn_if "$phase" full    glow          "charmbracelet/glow"          'glow_.*_Linux_arm64\.tar\.gz$'                         "glow"
       spawn_if "$phase" full    rip           "MilesCranmer/rip2"           'rip2?-.*-aarch64-unknown-linux-musl\.tar\.gz$'         "rip"
+
+      # CI, Lint, Security & Asset Quality Gate CLIs
+      spawn_if "$phase" full    biome         "biomejs/biome"               '^biome-linux-arm64-musl$'                              "biome" "$([ "$IS_ANDROID" -eq 0 ] && echo '^biome-linux-arm64$' || true)"
+      spawn_if "$phase" full    actionlint    "rhysd/actionlint"            'actionlint_.*_linux_arm64\.tar\.gz$'                   "actionlint"
+      if [ "$IS_ANDROID" -eq 0 ]; then
+        spawn_if "$phase" full  zizmor        "zizmorcore/zizmor"           'zizmor-aarch64-unknown-linux-gnu\.tar\.gz$'            "zizmor"
+      else
+        skip_unsupported "$phase" full zizmor "no static/musl aarch64 release; run on Linux or install via cargo/uv"
+      fi
+      spawn_if "$phase" full    osv-scanner   "google/osv-scanner"          '^osv-scanner_linux_arm64$'                             "osv-scanner"
+      spawn_if "$phase" full    typos         "crate-ci/typos"              'typos-.*-aarch64-unknown-linux-musl\.tar\.gz$'         "typos"
+      spawn_if "$phase" full    scc           "boyter/scc"                  'scc_Linux_arm64\.tar\.gz$'                             "scc"
+      if [ "$IS_ANDROID" -eq 0 ]; then
+        spawn_if "$phase" full  resvg         "linebender/resvg"            '^resvg-linux-aarch64\.tar\.gz$'                        "resvg"
+      else
+        skip_unsupported "$phase" full resvg  "no static/musl aarch64 release; run on Linux or install via cargo"
+      fi
+      spawn_if "$phase" full    oxipng        "shssoichiro/oxipng"          'oxipng-.*-aarch64-unknown-linux-musl\.tar\.gz$'        "oxipng"
     else
       # Linux x86_64 upstream fallback (unchanged targets + Android dev additions)
       spawn_if "$phase" slim    rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
@@ -2069,6 +2091,16 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       spawn_if "$phase" full    qrtool        "sorairolake/qrtool"          'qrtool-.*-x86_64-unknown-linux-musl\.tar\.gz$'         "qrtool" 'qrtool-.*-x86_64-unknown-linux-musl\.tar\.xz$'
       spawn_if "$phase" full    glow          "charmbracelet/glow"          'glow_.*_Linux_x86_64\.tar\.gz$'                        "glow"
       spawn_if "$phase" full    rip           "MilesCranmer/rip2"           'rip2?-.*-x86_64-unknown-linux-musl\.tar\.gz$'          "rip"
+
+      # CI, Lint, Security & Asset Quality Gate CLIs
+      spawn_if "$phase" full    biome         "biomejs/biome"               '^biome-linux-x64-musl$'                                "biome" '^biome-linux-x64$'
+      spawn_if "$phase" full    actionlint    "rhysd/actionlint"            'actionlint_.*_linux_amd64\.tar\.gz$'                   "actionlint"
+      spawn_if "$phase" full    zizmor        "zizmorcore/zizmor"           'zizmor-x86_64-unknown-linux-gnu\.tar\.gz$'             "zizmor"
+      spawn_if "$phase" full    osv-scanner   "google/osv-scanner"          '^osv-scanner_linux_amd64$'                             "osv-scanner"
+      spawn_if "$phase" full    typos         "crate-ci/typos"              'typos-.*-x86_64-unknown-linux-musl\.tar\.gz$'          "typos"
+      spawn_if "$phase" full    scc           "boyter/scc"                  'scc_Linux_x86_64\.tar\.gz$'                            "scc"
+      spawn_if "$phase" full    resvg         "linebender/resvg"            '^resvg-linux-x86_64\.tar\.gz$'                         "resvg"
+      spawn_if "$phase" full    oxipng        "shssoichiro/oxipng"          'oxipng-.*-x86_64-unknown-linux-musl\.tar\.gz$'         "oxipng"
     fi
   }
 

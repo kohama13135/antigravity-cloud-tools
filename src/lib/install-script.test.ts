@@ -1425,6 +1425,95 @@ test('x86_64 ultra-lightweight CLIs: single-file .gz (taplo), zip (fend), tar.gz
   }
 });
 
+test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos, scc, resvg, oxipng', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-ci-x86-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+
+  const actionlintTar = makeTarGz({ actionlint: { content: makeFakeExecutable('actionlint', '1.7.12'), mode: 0o755 } });
+  const zizmorTar = makeTarGz({ zizmor: { content: makeFakeExecutable('zizmor', '1.33.1'), mode: 0o755 } });
+  const typosTar = makeTarGz({ typos: { content: makeFakeExecutable('typos', '1.53.0'), mode: 0o755 } });
+  const sccTar = makeTarGz({ scc: { content: makeFakeExecutable('scc', '4.1.0'), mode: 0o755 } });
+  const resvgTar = makeTarGz({ resvg: { content: makeFakeExecutable('resvg', '0.51.0'), mode: 0o755 } });
+  const oxipngTar = makeTarGz({ oxipng: { content: makeFakeExecutable('oxipng', '10.2.1'), mode: 0o755 } });
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end(
+        [
+          `linux-x86_64\tbiome\t${srv.baseUrl}/assets/biome-linux-x64-musl`,
+          `linux-x86_64\tactionlint\t${srv.baseUrl}/assets/actionlint.tar.gz`,
+          `linux-x86_64\tzizmor\t${srv.baseUrl}/assets/zizmor.tar.gz`,
+          `linux-x86_64\tosv-scanner\t${srv.baseUrl}/assets/osv-scanner_linux_amd64`,
+          `linux-x86_64\ttypos\t${srv.baseUrl}/assets/typos.tar.gz`,
+          `linux-x86_64\tscc\t${srv.baseUrl}/assets/scc.tar.gz`,
+          `linux-x86_64\tresvg\t${srv.baseUrl}/assets/resvg.tar.gz`,
+          `linux-x86_64\toxipng\t${srv.baseUrl}/assets/oxipng.tar.gz`,
+        ].join('\n') + '\n',
+      );
+    },
+    '/assets/biome-linux-x64-musl': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('biome', '2.6.12')); },
+    '/assets/actionlint.tar.gz': (_req, res) => { res.writeHead(200); res.end(actionlintTar); },
+    '/assets/zizmor.tar.gz': (_req, res) => { res.writeHead(200); res.end(zizmorTar); },
+    '/assets/osv-scanner_linux_amd64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('osv-scanner', '2.8.1')); },
+    '/assets/typos.tar.gz': (_req, res) => { res.writeHead(200); res.end(typosTar); },
+    '/assets/scc.tar.gz': (_req, res) => { res.writeHead(200); res.end(sccTar); },
+    '/assets/resvg.tar.gz': (_req, res) => { res.writeHead(200); res.end(resvgTar); },
+    '/assets/oxipng.tar.gz': (_req, res) => { res.writeHead(200); res.end(oxipngTar); },
+  });
+
+  try {
+    const res = await runInstall(
+      ['--only', 'biome,actionlint,zizmor,osv-scanner,typos,scc,resvg,oxipng'],
+      {
+        HOME: tmpHome,
+        BIN_DIR: binDir,
+        LIB_DIR: libDir,
+        GITHUB_BASE: srv.baseUrl,
+        GITHUB_API_BASE: srv.baseUrl,
+      },
+    );
+    assert.equal(res.exitCode, 0, res.stderr);
+    for (const [cmd, ver] of [
+      ['biome', '2.6.12'],
+      ['actionlint', '1.7.12'],
+      ['zizmor', '1.33.1'],
+      ['osv-scanner', '2.8.1'],
+      ['typos', '1.53.0'],
+      ['scc', '4.1.0'],
+      ['resvg', '0.51.0'],
+      ['oxipng', '10.2.1'],
+    ]) {
+      assert.equal(
+        execFileSync(path.join(binDir, cmd), ['--version'], { encoding: 'utf8' }).trim(),
+        `${cmd} ${ver}`,
+      );
+    }
+
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    for (const cmd of ['biome', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng']) {
+      assert.match(checkRes.stdout, new RegExp(`OK\\t${cmd}\\s+`));
+    }
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
 
 
 
