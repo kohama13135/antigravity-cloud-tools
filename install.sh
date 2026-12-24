@@ -546,10 +546,37 @@ if curl --version 2>/dev/null | grep -qiE 'libz|gzip'; then
   CURL_COMPRESSED=(--compressed)
 fi
 
-# Existing install handling:
-# - Default (UPDATE_EXISTING=1): enter fast parallel sync/update mode (installs missing tools + 1-RTT tag update check)
-# - --no-update (UPDATE_EXISTING=0): fast-skip if all expected tools are already present
-if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
+TIER_TOOL_SPECS=(
+  "minimal:uv"
+  "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
+  "core:sd" "core:yq" "core:jq" "core:xq" "core:just" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
+  "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:fastboot" "android-dev:aapt2" "android-dev:apksigner" "android-dev:sqlite3" "android-dev:ktlint" "android-dev:bundletool" "android-dev:apktool" "android-dev:jadx" "android-dev:uber-apk-signer"
+  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dust" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:direnv" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip"
+)
+
+collect_missing_tools() {
+  local target_rank="$1" skip_csv="," s spec tier cmd
+  if [ -f "${BIN_DIR}/.installed-skipped" ]; then
+    while IFS= read -r s; do
+      [ -n "$s" ] && skip_csv="${skip_csv}${s},"
+    done < "${BIN_DIR}/.installed-skipped"
+  fi
+  export PATH="${BIN_DIR}:${PATH}"
+  for spec in "${TIER_TOOL_SPECS[@]}"; do
+    tier="${spec%%:*}"
+    cmd="${spec##*:}"
+    [ "$(mode_rank "$tier")" -le "$target_rank" ] || continue
+    case "$skip_csv" in *",${cmd},"*) continue ;; esac
+    command -v "$cmd" >/dev/null 2>&1 || printf '%s\n' "$cmd"
+  done
+}
+
+# Existing install / --only handling:
+# - Default (UPDATE_EXISTING=1): fast parallel sync/update (installs missing + 1-RTT tag update check)
+# - --no-update (UPDATE_EXISTING=0): fast-skip when all expected tools are already present
+if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 1 ] && [ "$UPDATE_EXISTING" -eq 1 ]; then
+  SYNC_UPDATE=1
+elif [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
   EXISTING_MODE="$(tr -d '[:space:]' < "${BIN_DIR}/.installed-mode")"
   EXISTING_RANK="$(mode_rank "$EXISTING_MODE")"
   TARGET_RANK="$(mode_rank "$MODE")"
@@ -562,32 +589,10 @@ if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ -f "${BIN_DIR}/.installed-mo
       SYNC_UPDATE=1
       echo "INFO: existing ${EXISTING_MODE} install detected; running fast parallel update & sync..." >&2
     elif [ "$SKILL_OK" -eq 1 ] && [ -x "${BIN_DIR}/peek-data" ]; then
-      _SKIP_CSV=","
-      if [ -f "${BIN_DIR}/.installed-skipped" ]; then
-        while IFS= read -r _s; do
-          [ -n "$_s" ] && _SKIP_CSV="${_SKIP_CSV}${_s},"
-        done < "${BIN_DIR}/.installed-skipped"
-      fi
       MISSING_TOOLS=()
-      export PATH="${BIN_DIR}:${PATH}"
-      _CHECK_SPECS=(
-        "minimal:uv"
-        "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
-        "core:sd" "core:yq" "core:jq" "core:xq" "core:just" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
-        "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:fastboot" "android-dev:aapt2" "android-dev:apksigner" "android-dev:sqlite3" "android-dev:ktlint" "android-dev:bundletool" "android-dev:apktool" "android-dev:jadx" "android-dev:uber-apk-signer"
-        "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dust" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:direnv" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip"
-      )
-      for _spec in "${_CHECK_SPECS[@]}"; do
-        _tier="${_spec%%:*}"
-        _cmd="${_spec##*:}"
-        [ "$(mode_rank "$_tier")" -le "$TARGET_RANK" ] || continue
-        case "$_SKIP_CSV" in
-          *",${_cmd},"*) continue ;;
-        esac
-        if ! command -v "$_cmd" >/dev/null 2>&1; then
-          MISSING_TOOLS+=("$_cmd")
-        fi
-      done
+      while IFS= read -r _mc; do
+        [ -n "$_mc" ] && MISSING_TOOLS+=("$_mc")
+      done < <(collect_missing_tools "$TARGET_RANK")
       if [ "${#MISSING_TOOLS[@]}" -eq 0 ]; then
         link_into_prefix_bin
         echo "antigravity-cloud-tools (${EXISTING_MODE}) already installed at ${BIN_DIR} (use --force to reinstall)"
@@ -940,7 +945,15 @@ gh_latest_tag() {
 }
 
 gh_latest_url() {
-  local repo="$1" pattern="$2" json=""
+  local repo="$1" pattern="$2" known_tag="${3:-}" json="" tag html
+
+  # Fast zero-quota path when caller already resolved the latest tag during update check
+  if [ -n "$known_tag" ]; then
+    html="$(fetch_text "${GITHUB_BASE}/${repo}/releases/expanded_assets/${known_tag}" 2>/dev/null || true)"
+    if [ -n "$html" ]; then
+      printf '%s' "$html" | parse_asset_url_html "$pattern" && return 0
+    fi
+  fi
 
   if [ "$HAS_GH_AUTH" -eq 1 ]; then
     json="$(gh api "repos/${repo}/releases/latest" 2>/dev/null || true)"
@@ -953,8 +966,7 @@ gh_latest_url() {
   fi
 
   # Zero-API-quota fallback via header-only releases/latest redirect + expanded_assets HTML
-  local tag html
-  tag="$(gh_latest_tag "$repo" || true)"
+  tag="${known_tag:-$(gh_latest_tag "$repo" || true)}"
   if [ -n "$tag" ]; then
     html="$(fetch_text "${GITHUB_BASE}/${repo}/releases/expanded_assets/${tag}" 2>/dev/null || true)"
     if [ -n "$html" ]; then
@@ -1074,6 +1086,55 @@ needs_tool_update() {
   return 1
 }
 
+# Unified pre-install/update gate shared by all binary/JAR/JVM/JADX installers.
+# Sets TOOL_ACTION ("added"|"updated") and returns 0 to proceed, 1 to skip.
+TOOL_ACTION="added"
+prepare_tool_action() {
+  local cmd="$1" source="$2"
+  TOOL_ACTION="added"
+  CHECKED_LATEST_TAG=""
+  if cmd_already_installed "$cmd"; then
+    if [ "$SYNC_UPDATE" -eq 1 ] && is_managed_bin "$cmd"; then
+      needs_tool_update "$cmd" "$source" && return 1
+      TOOL_ACTION="updated"
+      return 0
+    fi
+    return 1
+  fi
+  return 0
+}
+
+record_tool_result() {
+  local cmd="$1" url="$2"
+  record_installed_tag "$cmd" "${CHECKED_LATEST_TAG:-$(extract_tag_from_url "$url")}"
+  record_status "$TOOL_ACTION" "$cmd"
+}
+
+merge_installed_tags() {
+  [ -d "$TAGS_DIR" ] || return 0
+  local merged="${TMP_DIR}/merged_tags.tsv"
+  : > "$merged"
+  awk -v out_dir="$TAGS_DIR" '
+    BEGIN { OFS="\t" }
+    FNR == 1 {
+      n = split(FILENAME, parts, "/")
+      cur = parts[n]
+      if (cur != "" && cur != ".installed-tags") {
+        seen[cur] = 1
+        print cur, $0
+        nextfile
+      }
+    }
+    FNR >= 1 && NF >= 2 && !seen[$1] {
+      seen[$1] = 1
+      print $1, $2
+    }
+  ' "${TAGS_DIR}"/* "$INSTALLED_TAGS_FILE" 2>/dev/null | sort -u > "$merged" || true
+  if [ -s "$merged" ]; then
+    mv -f "$merged" "$INSTALLED_TAGS_FILE"
+  fi
+}
+
 download_extract_and_install() {
   local cmd="$1" url="$2" bin_name="$3" work="$4"
   rm -rf "$work"
@@ -1141,17 +1202,7 @@ download_extract_and_install() {
 
 install_bin() {
   local cmd="$1" source="$2" pattern="${3:-}" bin_name="${4:-$1}" fallback_pattern="${5:-}"
-  local _action="added"
-  if cmd_already_installed "$cmd"; then
-    if [ "$SYNC_UPDATE" -eq 1 ] && is_managed_bin "$cmd"; then
-      if needs_tool_update "$cmd" "$source"; then
-        return 0
-      fi
-      _action="updated"
-    else
-      return 0
-    fi
-  fi
+  prepare_tool_action "$cmd" "$source" || return 0
 
   local work="${TMP_DIR}/dl_${cmd}"
   local rc=0
@@ -1164,24 +1215,23 @@ install_bin() {
       manifest_url="$(lookup_manifest_url "$cmd" || true)"
       if [ -n "$manifest_url" ]; then
         if download_extract_and_install "$cmd" "$manifest_url" "$bin_name" "$work" 2>/dev/null; then
-          record_installed_tag "$cmd" "$(extract_tag_from_url "$manifest_url")"
-          record_status "$_action" "$cmd"
+          record_tool_result "$cmd" "$manifest_url"
           return 0
         fi
       fi
       ;;
   esac
 
-  # 2. Standard path: direct URL or resolve latest release asset
+  # 2. Standard path: direct URL or resolve latest release asset (reusing CHECKED_LATEST_TAG when set)
   local url=""
   case "$source" in
     https://*|http://*) url="$source" ;;
     *)
       if [ -n "$pattern" ]; then
-        url="$(gh_latest_url "$source" "$pattern" || true)"
+        url="$(gh_latest_url "$source" "$pattern" "$CHECKED_LATEST_TAG" || true)"
       fi
       if [ -z "$url" ] && [ -n "$fallback_pattern" ]; then
-        url="$(gh_latest_url "$source" "$fallback_pattern" || true)"
+        url="$(gh_latest_url "$source" "$fallback_pattern" "$CHECKED_LATEST_TAG" || true)"
       fi
       if [ -z "$url" ]; then
         echo "WARN: failed to resolve ${cmd} (${source}) for ${PLATFORM_LABEL}" >&2
@@ -1193,10 +1243,7 @@ install_bin() {
 
   download_extract_and_install "$cmd" "$url" "$bin_name" "$work" || rc=$?
   case "$rc" in
-    0)
-      record_installed_tag "$cmd" "${CHECKED_LATEST_TAG:-$(extract_tag_from_url "$url")}"
-      record_status "$_action" "$cmd"
-      ;;
+    0) record_tool_result "$cmd" "$url" ;;
     2) record_skip "$cmd" ;;
     3)
       echo "WARN: binary ${bin_name} not found in archive for ${cmd}" >&2
@@ -1216,24 +1263,14 @@ install_bin() {
 # Portable JAR wrapper installer (bundletool, apktool, uber-apk-signer)
 install_jar_tool() {
   local cmd="$1" source="$2" pattern="$3"
-  local _action="added"
-  if cmd_already_installed "$cmd"; then
-    if [ "$SYNC_UPDATE" -eq 1 ] && is_managed_bin "$cmd"; then
-      if needs_tool_update "$cmd" "$source"; then
-        return 0
-      fi
-      _action="updated"
-    else
-      return 0
-    fi
-  fi
+  prepare_tool_action "$cmd" "$source" || return 0
 
   local url=""
   url="$(lookup_manifest_url "$cmd" || true)"
   if [ -z "$url" ]; then
     case "$source" in
       https://*|http://*) url="$source" ;;
-      *) url="$(gh_latest_url "$source" "$pattern" || true)" ;;
+      *) url="$(gh_latest_url "$source" "$pattern" "$CHECKED_LATEST_TAG" || true)" ;;
     esac
   fi
   if [ -z "$url" ]; then
@@ -1265,31 +1302,20 @@ _jar="\${_here}/../lib/jars/${cmd}.jar"
 exec java -jar "\$_jar" "\$@"
 EOF
   chmod +x "${BIN_DIR}/${cmd}"
-  record_installed_tag "$cmd" "${CHECKED_LATEST_TAG:-$(extract_tag_from_url "$url")}"
-  record_status "$_action" "$cmd"
+  record_tool_result "$cmd" "$url"
 }
 
 # Architecture-independent executable JVM script binary (e.g. ktlint)
 install_jvm_script_bin() {
   local cmd="$1" source="$2" pattern="$3"
-  local _action="added"
-  if cmd_already_installed "$cmd"; then
-    if [ "$SYNC_UPDATE" -eq 1 ] && is_managed_bin "$cmd"; then
-      if needs_tool_update "$cmd" "$source"; then
-        return 0
-      fi
-      _action="updated"
-    else
-      return 0
-    fi
-  fi
+  prepare_tool_action "$cmd" "$source" || return 0
 
   local url=""
   url="$(lookup_manifest_url "$cmd" || true)"
   if [ -z "$url" ]; then
     case "$source" in
       https://*|http://*) url="$source" ;;
-      *) url="$(gh_latest_url "$source" "$pattern" || true)" ;;
+      *) url="$(gh_latest_url "$source" "$pattern" "$CHECKED_LATEST_TAG" || true)" ;;
     esac
   fi
   if [ -z "$url" ]; then
@@ -1307,29 +1333,18 @@ install_jvm_script_bin() {
 
   chmod +x "$tmp_bin"
   mv -f "$tmp_bin" "${BIN_DIR}/${cmd}"
-  record_installed_tag "$cmd" "${CHECKED_LATEST_TAG:-$(extract_tag_from_url "$url")}"
-  record_status "$_action" "$cmd"
+  record_tool_result "$cmd" "$url"
 }
 
 # Install JADX CLI distribution zip into lib/jadx with portable symlink in BIN_DIR
 install_jadx() {
   local source="$1" pattern="$2"
-  local _action="added"
-  if cmd_already_installed "jadx"; then
-    if [ "$SYNC_UPDATE" -eq 1 ] && is_managed_bin "jadx"; then
-      if needs_tool_update "jadx" "$source"; then
-        return 0
-      fi
-      _action="updated"
-    else
-      return 0
-    fi
-  fi
+  prepare_tool_action "jadx" "$source" || return 0
 
   local url=""
   url="$(lookup_manifest_url "jadx" || true)"
   if [ -z "$url" ]; then
-    url="$(gh_latest_url "$source" "$pattern" || true)"
+    url="$(gh_latest_url "$source" "$pattern" "$CHECKED_LATEST_TAG" || true)"
   fi
   if [ -z "$url" ]; then
     echo "WARN: failed to resolve jadx (${source}) for ${PLATFORM_LABEL}" >&2
@@ -1371,8 +1386,7 @@ install_jadx() {
   mv "$jadx_root" "$JADX_DIR"
   chmod +x "${JADX_DIR}/bin/jadx"
   ln -sf "../lib/jadx/bin/jadx" "${BIN_DIR}/jadx"
-  record_installed_tag "jadx" "${CHECKED_LATEST_TAG:-$(extract_tag_from_url "$url")}"
-  record_status "$_action" "jadx"
+  record_tool_result "jadx" "$url"
 }
 
 # Install Google Android Platform-Tools (adb & fastboot) on Linux x86_64
@@ -2117,28 +2131,7 @@ if [ "$ONLY_SET" -eq 0 ] && [ "$CUSTOM_INSTALLED" -eq 1 ]; then
   fi
 fi
 
-if [ -d "$TAGS_DIR" ]; then
-  _merged_tags="${TMP_DIR}/merged_tags.tsv"
-  : > "$_merged_tags"
-  # Copy updated/new tags first
-  for _tf in "${TAGS_DIR}"/*; do
-    [ -f "$_tf" ] || continue
-    _tc="$(basename "$_tf")"
-    _tv="$(cat "$_tf")"
-    printf '%s\t%s\n' "$_tc" "$_tv" >> "$_merged_tags"
-  done
-  # Preserve existing tags for tools not updated in this run
-  if [ -s "$INSTALLED_TAGS_FILE" ]; then
-    while IFS=$'\t' read -r _tc _tv; do
-      [ -n "$_tc" ] || continue
-      [ -f "${TAGS_DIR}/${_tc}" ] && continue
-      printf '%s\t%s\n' "$_tc" "$_tv" >> "$_merged_tags"
-    done < "$INSTALLED_TAGS_FILE"
-  fi
-  if [ -s "$_merged_tags" ]; then
-    sort -u "$_merged_tags" > "${INSTALLED_TAGS_FILE}.tmp" && mv -f "${INSTALLED_TAGS_FILE}.tmp" "$INSTALLED_TAGS_FILE"
-  fi
-fi
+merge_installed_tags
 
 ADDED_LIST=()
 UPDATED_LIST=()
