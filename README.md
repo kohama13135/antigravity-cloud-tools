@@ -51,8 +51,8 @@ Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
 | **Full** | `bash install.sh --full` | Core + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb` |
 | **Selective** | `bash install.sh --only rg,fd,duckdb` | 13 custom commands + specified binaries only |
 
-- Uses single-request all-in-one prebuilt bundles from `bundles-latest` GitHub Release (prefers `.tar.zst` when `zstd` is available, fetches `SHA256SUMS.txt` in parallel, and includes custom helpers to skip the repo archive download). Add `--fast` (`--no-verify`) to stream-extract directly without SHA256 verification. Falls back automatically to parallel upstream downloads.
-- Supports `CURL_USER_AGENT` and `GITHUB_TOKEN` environment variables.
+- Uses single-request all-in-one prebuilt bundles from `bundles-latest` GitHub Release (prefers `.tar.zst` when `zstd` is available, accelerates `.tar.gz` with `pigz` when present, fetches `SHA256SUMS.txt` in parallel, and streams download + SHA256 verification + atomic staging extraction in a single pass). Add `--fast` (`--no-verify`) to stream-extract directly into `BIN_DIR`. Falls back automatically to parallel upstream downloads with header-only release tag resolution, optional `urls.tsv` / `custom-tools.tar.gz` fast paths, and overlapped `pkg` + GitHub downloads on Android.
+- Supports `CURL_USER_AGENT`, `GITHUB_TOKEN`, `GITHUB_BASE`, and `GITHUB_API_BASE` environment variables.
 
 ## Included Custom Tools
 

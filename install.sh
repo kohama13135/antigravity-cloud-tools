@@ -3,9 +3,9 @@ set -euo pipefail
 
 # Antigravity Cloud & Android ARM64 (antigravity-android / Termux) fast installer
 # Supports:
-#   - Linux x86_64 (Cloud Antigravity / Gemini Task / AI Studio) via prebuilt bundles
-#   - Linux aarch64 (glibc/musl) via static/musl/gnu GitHub releases (no Python required to resolve URLs)
-#   - Android aarch64 Bionic (Yhoanes/antigravity-android / com.agy / Termux) via pkg + static/musl releases
+#   - Linux x86_64 (Cloud Antigravity / Gemini Task / AI Studio) via single-pass streaming prebuilt bundles
+#   - Linux aarch64 (glibc/musl) via prebuilt bundle (when published) or manifest/parallel upstream releases
+#   - Android aarch64 Bionic (Yhoanes/antigravity-android / com.agy / Termux) via parallel pkg + static/musl releases
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
 #   bash install.sh [--minimal | --slim | --ai-studio | --core | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--force] [--with-skill] [--no-rc] [--ref <branch|tag>]
@@ -17,6 +17,8 @@ set -euo pipefail
 #   SKILL_DIR        Target skill directory for --with-skill (default: $HOME/.agents/skills/cloud-token-tools)
 #   REF              Git branch or tag to fetch (default: main)
 #   BUNDLE_TAG       GitHub Release tag for prebuilt bundles (default: bundles-latest)
+#   GITHUB_BASE      Override GitHub web base URL (default: https://github.com)
+#   GITHUB_API_BASE  Override GitHub API base URL (default: https://api.github.com)
 #   CURL_USER_AGENT  Custom User-Agent header for all HTTP requests
 #   GITHUB_TOKEN     Optional token to avoid GitHub API rate limits
 #   NO_RC            Set to 1 to skip editing shell startup files
@@ -26,6 +28,11 @@ set -euo pipefail
 REPO="kohama13135/antigravity-cloud-tools"
 REF="${REF:-main}"
 BUNDLE_TAG="${BUNDLE_TAG:-bundles-latest}"
+GITHUB_BASE="${GITHUB_BASE:-https://github.com}"
+GITHUB_API_BASE="${GITHUB_API_BASE:-https://api.github.com}"
+GITHUB_BASE="${GITHUB_BASE%/}"
+GITHUB_API_BASE="${GITHUB_API_BASE%/}"
+BUNDLE_BASE="${GITHUB_BASE}/${REPO}/releases/download/${BUNDLE_TAG}"
 SKILL_DIR="${SKILL_DIR:-${HOME}/.agents/skills/cloud-token-tools}"
 NO_RC="${NO_RC:-0}"
 NO_PKG="${NO_PKG:-0}"
@@ -149,6 +156,30 @@ HAS_PYTHON=0
 PYTHON_BIN=""
 check_python
 
+# Probe optional host utilities once up front
+HAS_ZSTD=0
+command -v zstd >/dev/null 2>&1 && HAS_ZSTD=1
+HAS_PIGZ=0
+command -v pigz >/dev/null 2>&1 && HAS_PIGZ=1
+HAS_JQ=0
+command -v jq >/dev/null 2>&1 && HAS_JQ=1
+HAS_UNZIP=0
+command -v unzip >/dev/null 2>&1 && HAS_UNZIP=1
+HAS_SHA256SUM=0
+command -v sha256sum >/dev/null 2>&1 && HAS_SHA256SUM=1
+HAS_TEE=0
+command -v tee >/dev/null 2>&1 && HAS_TEE=1
+
+HAS_GH_AUTH=0
+GH_AUTH_CHECKED=0
+init_gh_auth() {
+  [ "$GH_AUTH_CHECKED" -eq 0 ] || return 0
+  GH_AUTH_CHECKED=1
+  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    HAS_GH_AUTH=1
+  fi
+}
+
 is_on_path() {
   case ":${PATH}:" in
     *":${1}:"*) return 0 ;;
@@ -215,13 +246,35 @@ bin_exec_ok() {
   [ "$rc" -ne 126 ] && [ "$rc" -ne 127 ]
 }
 
+cmd_already_installed() {
+  local cmd="$1" loc=""
+  [ "$FORCE" -eq 0 ] || return 1
+  if bin_exec_ok "${BIN_DIR}/${cmd}"; then
+    return 0
+  fi
+  if loc="$(command -v "$cmd" 2>/dev/null)" && [ "$loc" != "${BIN_DIR}/${cmd}" ] && bin_exec_ok "$loc"; then
+    return 0
+  fi
+  return 1
+}
+
+# Check whether ai-kit wrappers in a directory already have portable relative lookup
+ai_kit_wrappers_portable() {
+  local dir="${1:-$BIN_DIR}" cmd
+  for cmd in peek-data diff-struct fold-log; do
+    [ -x "${dir}/${cmd}" ] || return 1
+    grep -q 'os.path.dirname(os.path.realpath(__file__))' "${dir}/${cmd}" 2>/dev/null || return 1
+  done
+  return 0
+}
+
 # Keep existing ai-kit wrapper lookup strictly portable relative to BIN_DIR
 write_ai_kit_wrappers() {
-  local entry cmd mod
+  local target_dir="${1:-$BIN_DIR}" entry cmd mod
   for entry in "peek-data:peek_data" "diff-struct:diff_struct" "fold-log:fold_log"; do
     cmd="${entry%%:*}"
     mod="${entry##*:}"
-    cat > "${BIN_DIR}/${cmd}" <<'EOF'
+    cat > "${target_dir}/${cmd}" <<'EOF'
 #!/usr/bin/env python3
 import os, sys
 _here = os.path.dirname(os.path.realpath(__file__))
@@ -230,9 +283,23 @@ for _cand in (os.path.join(_here, "..", "lib", "ai-kit"), os.path.expanduser("~/
         sys.path.insert(0, os.path.normpath(_cand))
         break
 EOF
-    printf 'from ai_kit.%s import main\nraise SystemExit(main())\n' "$mod" >> "${BIN_DIR}/${cmd}"
-    chmod +x "${BIN_DIR}/${cmd}"
+    printf 'from ai_kit.%s import main\nraise SystemExit(main())\n' "$mod" >> "${target_dir}/${cmd}"
+    chmod +x "${target_dir}/${cmd}"
   done
+}
+
+# Set +x only on non-hidden regular files that lack execute bits (zero forks when already executable)
+ensure_dir_executables() {
+  local dir="$1" f
+  local -a need_chmod=()
+  for f in "${dir}"/*; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    [ -x "$f" ] || need_chmod+=("$f")
+  done
+  if [ "${#need_chmod[@]}" -gt 0 ]; then
+    chmod +x "${need_chmod[@]}" 2>/dev/null || true
+  fi
 }
 
 # Map CLI command name -> Termux pkg name (empty when not reliably in official main repo)
@@ -413,14 +480,9 @@ for req in curl tar; do
   fi
 done
 
-if [ "$USE_BUNDLE" -eq 1 ]; then
-  if [ "$IS_ANDROID" -eq 1 ]; then
-    echo "INFO: detected ${PLATFORM_LABEL} (Bionic); using native pkg + static/musl ARM64 path." >&2
-    USE_BUNDLE=0
-  elif [ "$ARCH_NORM" != "x86_64" ]; then
-    echo "INFO: prebuilt bundles require Linux x86_64 (detected ${PLATFORM_LABEL}); using upstream ${ARCH_NORM} downloads." >&2
-    USE_BUNDLE=0
-  fi
+CURL_COMPRESSED=()
+if curl --version 2>/dev/null | grep -qiE 'libz|gzip'; then
+  CURL_COMPRESSED=(--compressed)
 fi
 
 # Idempotent fast-skip if target tier is already installed
@@ -452,84 +514,75 @@ fetch() {
   curl "${args[@]}" "$@"
 }
 
+# Fast best-effort fetch with zero retries (for optional metadata like urls.tsv / custom-tools.tar.gz)
+fetch_optional() {
+  local args=(-fsSL --retry 0 --connect-timeout 3 --max-time 8)
+  if [ -n "${CURL_USER_AGENT:-}" ]; then
+    args+=(-A "$CURL_USER_AGENT")
+  fi
+  curl "${args[@]}" "$@"
+}
+
+fetch_text() {
+  local args=(-fsSL --retry 3 --retry-delay 1 --retry-connrefused --connect-timeout 10)
+  [ "${#CURL_COMPRESSED[@]}" -gt 0 ] && args+=("${CURL_COMPRESSED[@]}")
+  if [ -n "${CURL_USER_AGENT:-}" ]; then
+    args+=(-A "$CURL_USER_AGENT")
+  fi
+  curl "${args[@]}" "$@"
+}
+
+# Single-RTT header-only request without following redirects (for Location: tag extraction)
+fetch_head_noredir() {
+  local args=(-fsSI --retry 2 --retry-delay 1 --retry-connrefused --connect-timeout 10)
+  if [ -n "${CURL_USER_AGENT:-}" ]; then
+    args+=(-A "$CURL_USER_AGENT")
+  fi
+  curl "${args[@]}" "$@"
+}
+
+extract_tar_stream() {
+  local ext="$1" dest="$2"
+  case "$ext" in
+    tar.zst)
+      zstd -d -q | tar -xf - -C "$dest"
+      ;;
+    tar.gz|tgz)
+      if [ "$HAS_PIGZ" -eq 1 ]; then
+        pigz -d -c | tar -xf - -C "$dest"
+      else
+        tar -xzf - -C "$dest"
+      fi
+      ;;
+    tar.xz)
+      tar -xJf - -C "$dest"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# Drain any trailing padding bytes after a successful tar extract so upstream curl/tee never get SIGPIPE
+extract_tar_stream_drain() {
+  local ext="$1" dest="$2"
+  extract_tar_stream "$ext" "$dest" || return $?
+  cat >/dev/null 2>&1 || true
+}
+
 mkdir -p "$BIN_DIR" "$LIB_DIR"
 export PATH="${BIN_DIR}:${PATH}"
 update_shell_profiles
 
-# Locate repo root (local clone or fetch tarball when piped)
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
-
-# Android/Termux Bionic native package bootstrap (single batched transaction)
-PKG_UPDATED=0
-pkg_available() {
-  local pkg_name="$1"
-  if command -v apt-cache >/dev/null 2>&1; then
-    apt-cache show "$pkg_name" >/dev/null 2>&1
-    return $?
-  fi
-  return 0
+STAGING_DIR=""
+cleanup() {
+  local rc=$?
+  [ -n "${TMP_DIR:-}" ] && rm -rf "$TMP_DIR" || true
+  [ -n "${STAGING_DIR:-}" ] && rm -rf "$STAGING_DIR" || true
+  return "$rc"
 }
-
-ensure_pkg_index() {
-  if [ "$PKG_UPDATED" -eq 0 ]; then
-    PKG_UPDATED=1
-    DEBIAN_FRONTEND=noninteractive pkg update -y >/dev/null 2>&1 || true
-  fi
-}
-
-if [ "$IS_ANDROID" -eq 1 ] && [ "$HAS_PKG" -eq 1 ] && [ "$NO_PKG" -eq 0 ]; then
-  PKG_LIST=()
-  if [ "$HAS_PYTHON" -eq 0 ]; then
-    if ! pkg_available "python"; then
-      ensure_pkg_index
-    fi
-    if pkg_available "python"; then
-      PKG_LIST+=("python")
-    fi
-  fi
-
-  # Queue Bionic-native ARM64 packages for requested CLI tools
-  TOOL_SPECS=(
-    "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
-    "minimal:uv"
-    "core:sd" "core:yq" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
-    "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb"
-  )
-  for spec in "${TOOL_SPECS[@]}"; do
-    tier="${spec%%:*}"
-    cmd="${spec##*:}"
-    should_install "$cmd" "$tier" || continue
-    if [ "$FORCE" -eq 0 ] && bin_exec_ok "${BIN_DIR}/${cmd}"; then
-      continue
-    fi
-    if [ "$FORCE" -eq 0 ] && command -v "$cmd" >/dev/null 2>&1; then
-      existing_loc="$(command -v "$cmd")"
-      if [ "$existing_loc" != "${BIN_DIR}/${cmd}" ] && bin_exec_ok "$existing_loc"; then
-        continue
-      fi
-    fi
-    pkg_name="$(termux_pkg_for "$cmd")"
-    [ -n "$pkg_name" ] || continue
-    if ! pkg_available "$pkg_name" && [ "$PKG_UPDATED" -eq 0 ]; then
-      ensure_pkg_index
-    fi
-    if pkg_available "$pkg_name"; then
-      PKG_LIST+=("$pkg_name")
-    fi
-  done
-
-  if [ "${#PKG_LIST[@]}" -gt 0 ]; then
-    echo "INFO: installing Android ARM64 packages via pkg: ${PKG_LIST[*]}" >&2
-    if ! DEBIAN_FRONTEND=noninteractive pkg install -y "${PKG_LIST[@]}" >/dev/null 2>&1; then
-      echo "WARN: batch pkg install failed; retrying individual packages where possible." >&2
-      for p in "${PKG_LIST[@]}"; do
-        DEBIAN_FRONTEND=noninteractive pkg install -y "$p" >/dev/null 2>&1 || true
-      done
-    fi
-    check_python
-  fi
-fi
+trap cleanup EXIT
 
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
@@ -539,86 +592,206 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   fi
 fi
 
-# Extract only pure-Python ./.bundle-meta/ai_kit from slim release bundle (no x86_64 binaries installed)
+# Extract only pure-Python ai_kit (tries tiny ai-kit.tar.gz first, falls back to slim bundle meta)
 install_ai_kit_from_bundle_meta() {
+  local target_bin="${1:-$BIN_DIR}" target_lib="${2:-$LIB_DIR}"
   local meta_dir="${TMP_DIR}/ai_kit_meta"
-  local bundle_base="https://github.com/${REPO}/releases/download/${BUNDLE_TAG}"
-  local exts=("tar.gz")
-  local ext extracted=0
-  if command -v zstd >/dev/null 2>&1; then
+  mkdir -p "$meta_dir"
+
+  # 1. Fast path: dedicated lightweight pure-Python archive (a few KB)
+  if fetch_optional "${BUNDLE_BASE}/ai-kit.tar.gz" 2>/dev/null | extract_tar_stream tar.gz "$meta_dir" 2>/dev/null; then
+    local src_ai_kit=""
+    if [ -d "${meta_dir}/ai_kit" ]; then
+      src_ai_kit="${meta_dir}/ai_kit"
+    elif [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
+      src_ai_kit="${meta_dir}/.bundle-meta/ai_kit"
+    fi
+    if [ -n "$src_ai_kit" ]; then
+      rm -rf "${target_lib}/ai_kit"
+      mkdir -p "$target_lib"
+      mv "$src_ai_kit" "${target_lib}/ai_kit"
+      write_ai_kit_wrappers "$target_bin"
+      return 0
+    fi
+  fi
+
+  # 2. Backwards-compatible fallback: extract ./.bundle-meta/ai_kit from slim x86_64 release bundle
+  local exts=("tar.gz") ext extracted=0
+  if [ "$HAS_ZSTD" -eq 1 ]; then
     exts=("tar.zst" "tar.gz")
   fi
-  mkdir -p "$meta_dir"
   for ext in "${exts[@]}"; do
     if [ "$ext" = "tar.zst" ]; then
-      if fetch "${bundle_base}/slim-linux-x86_64.tar.zst" 2>/dev/null | zstd -d -q | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null; then
-        extracted=1
-        break
+      if fetch "${BUNDLE_BASE}/slim-linux-x86_64.tar.zst" 2>/dev/null | { zstd -d -q | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null && cat >/dev/null 2>&1 || true; }; then
+        if [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
+          extracted=1
+          break
+        fi
       fi
     else
-      if fetch "${bundle_base}/slim-linux-x86_64.tar.gz" 2>/dev/null | tar -xzf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null; then
-        extracted=1
-        break
+      if [ "$HAS_PIGZ" -eq 1 ]; then
+        if fetch "${BUNDLE_BASE}/slim-linux-x86_64.tar.gz" 2>/dev/null | { pigz -d -c | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null && cat >/dev/null 2>&1 || true; }; then
+          if [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
+            extracted=1
+            break
+          fi
+        fi
+      else
+        if fetch "${BUNDLE_BASE}/slim-linux-x86_64.tar.gz" 2>/dev/null | { tar -xzf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null && cat >/dev/null 2>&1 || true; }; then
+          if [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
+            extracted=1
+            break
+          fi
+        fi
       fi
     fi
   done
   if [ "$extracted" -eq 1 ] && [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
-    rm -rf "${LIB_DIR}/ai_kit"
-    mv "${meta_dir}/.bundle-meta/ai_kit" "${LIB_DIR}/ai_kit"
-    write_ai_kit_wrappers
+    rm -rf "${target_lib}/ai_kit"
+    mkdir -p "$target_lib"
+    mv "${meta_dir}/.bundle-meta/ai_kit" "${target_lib}/ai_kit"
+    write_ai_kit_wrappers "$target_bin"
     return 0
   fi
   return 1
 }
 
-install_custom_from_repo() {
-  local src="$1"
+install_custom_from_dir() {
+  local src="$1" target_bin="${2:-$BIN_DIR}" target_lib="${3:-$LIB_DIR}" target_skill="${4:-$SKILL_DIR}"
   local installed_any=0
+  mkdir -p "$target_bin" "$target_lib"
+
   if [ -d "${src}/bin" ]; then
+    local f name
     for f in "${src}/bin/"*; do
       [ -f "$f" ] || continue
-      local name
       name="$(basename "$f")"
-      cp "$f" "${BIN_DIR}/${name}"
-      chmod +x "${BIN_DIR}/${name}"
+      cp "$f" "${target_bin}/${name}"
+      chmod +x "${target_bin}/${name}"
       installed_any=1
     done
   fi
 
   if [ -d "${src}/packages/ai-kit/src/ai_kit" ]; then
-    rm -rf "${LIB_DIR}/ai_kit"
-    cp -R "${src}/packages/ai-kit/src/ai_kit" "${LIB_DIR}/ai_kit"
-    write_ai_kit_wrappers
+    rm -rf "${target_lib}/ai_kit"
+    cp -R "${src}/packages/ai-kit/src/ai_kit" "${target_lib}/ai_kit"
+    write_ai_kit_wrappers "$target_bin"
+    installed_any=1
+  elif [ -d "${src}/ai_kit" ]; then
+    rm -rf "${target_lib}/ai_kit"
+    cp -R "${src}/ai_kit" "${target_lib}/ai_kit"
+    write_ai_kit_wrappers "$target_bin"
     installed_any=1
   elif [ -d "${LIB_DIR}/ai_kit" ]; then
-    write_ai_kit_wrappers
+    if [ "$target_lib" != "$LIB_DIR" ]; then
+      rm -rf "${target_lib}/ai_kit"
+      cp -R "${LIB_DIR}/ai_kit" "${target_lib}/ai_kit"
+    fi
+    write_ai_kit_wrappers "$target_bin"
     installed_any=1
-  elif install_ai_kit_from_bundle_meta; then
+  elif install_ai_kit_from_bundle_meta "$target_bin" "$target_lib"; then
     installed_any=1
   else
     echo "INFO: ai_kit source not present in ${REF}; skipped peek-data/diff-struct/fold-log." >&2
   fi
 
-  if [ "$WITH_SKILL" -eq 1 ] && [ -f "${src}/skills/cloud-token-tools/SKILL.md" ]; then
-    mkdir -p "$SKILL_DIR"
-    cp "${src}/skills/cloud-token-tools/SKILL.md" "${SKILL_DIR}/SKILL.md"
-    echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+  if [ "$WITH_SKILL" -eq 1 ]; then
+    local skill_src=""
+    if [ -f "${src}/skills/cloud-token-tools/SKILL.md" ]; then
+      skill_src="${src}/skills/cloud-token-tools/SKILL.md"
+    elif [ -f "${src}/SKILL.md" ]; then
+      skill_src="${src}/SKILL.md"
+    fi
+    if [ -n "$skill_src" ]; then
+      mkdir -p "$target_skill"
+      cp "$skill_src" "${target_skill}/SKILL.md"
+      if [ "$target_skill" = "$SKILL_DIR" ]; then
+        echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+      fi
+    fi
   fi
   [ "$installed_any" -eq 1 ]
 }
 
+# Fetch custom Python helpers from lightweight custom-tools.tar.gz (when REF=main) or repo tarball
+fetch_custom_helpers_into() {
+  local target_bin="$1" target_lib="$2" target_skill="$3" marker_file="$4"
+  local custom_src="${TMP_DIR}/custom_src"
+  mkdir -p "$custom_src"
+
+  if [ "$REF" = "main" ]; then
+    if fetch_optional "${BUNDLE_BASE}/custom-tools.tar.gz" 2>/dev/null | extract_tar_stream tar.gz "$custom_src" 2>/dev/null; then
+      if install_custom_from_dir "$custom_src" "$target_bin" "$target_lib" "$target_skill"; then
+        : > "$marker_file"
+        return 0
+      fi
+    fi
+  fi
+
+  local repo_dir="${TMP_DIR}/repo"
+  mkdir -p "$repo_dir"
+  if fetch "${GITHUB_BASE}/${REPO}/archive/${REF}.tar.gz" 2>/dev/null \
+       | { if [ "$HAS_PIGZ" -eq 1 ]; then pigz -d -c | tar -xf - --strip-components=1 -C "$repo_dir"; else tar -xz --strip-components=1 -C "$repo_dir"; fi; }; then
+    if install_custom_from_dir "$repo_dir" "$target_bin" "$target_lib" "$target_skill"; then
+      : > "$marker_file"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+commit_staged_custom() {
+  local stage_root="$1" f
+  if [ -d "${stage_root}/bin" ]; then
+    for f in "${stage_root}/bin/"*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      mv -f "$f" "${BIN_DIR}/"
+    done
+  fi
+  if [ -d "${stage_root}/lib/ai_kit" ]; then
+    rm -rf "${LIB_DIR}/ai_kit"
+    mv "${stage_root}/lib/ai_kit" "${LIB_DIR}/ai_kit"
+  fi
+  if [ "$WITH_SKILL" -eq 1 ] && [ -f "${stage_root}/skill/SKILL.md" ]; then
+    mkdir -p "$SKILL_DIR"
+    mv -f "${stage_root}/skill/SKILL.md" "${SKILL_DIR}/SKILL.md"
+    echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+  fi
+}
+
 CUSTOM_INSTALLED=0
 if [ -n "$SCRIPT_DIR" ]; then
-  if install_custom_from_repo "$SCRIPT_DIR"; then
+  if install_custom_from_dir "$SCRIPT_DIR" "$BIN_DIR" "$LIB_DIR" "$SKILL_DIR"; then
     CUSTOM_INSTALLED=1
   fi
 fi
 
-# Zero-dependency asset URL matchers (work with or without Python)
+# Zero-dependency asset URL matchers (fast C tools first, Python only as fallback)
 parse_asset_url_json() {
   local pattern="$1"
+  if [ "$HAS_JQ" -eq 1 ]; then
+    local jq_url
+    jq_url="$(jq -r --arg re "$pattern" '.assets[]? | select(.name | test($re)) | .browser_download_url' 2>/dev/null | head -n 1 || true)"
+    if [ -n "$jq_url" ]; then
+      printf '%s\n' "$jq_url"
+      return 0
+    fi
+    return 1
+  fi
+
+  local payload url name
+  payload="$(cat)"
+  while IFS= read -r url; do
+    [ -n "$url" ] || continue
+    name="${url##*/}"
+    if grep -Eq "$pattern" <<< "$name"; then
+      printf '%s\n' "$url"
+      return 0
+    fi
+  done < <(printf '%s' "$payload" | grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"//;s/"$//' || true)
+
   if [ "$HAS_PYTHON" -eq 1 ]; then
-    "$PYTHON_BIN" -c "
+    printf '%s' "$payload" | "$PYTHON_BIN" -c "
 import json, re, sys
 data = json.load(sys.stdin)
 pat = re.compile(sys.argv[1])
@@ -628,27 +801,9 @@ for a in data.get('assets', []):
         print(u)
         sys.exit(0)
 sys.exit(1)
-" "$pattern"
+" "$pattern" 2>/dev/null
     return $?
   fi
-  if command -v jq >/dev/null 2>&1; then
-    local jq_url
-    jq_url="$(jq -r --arg re "$pattern" '.assets[]? | select(.name | test($re)) | .browser_download_url' 2>/dev/null | head -n 1 || true)"
-    if [ -n "$jq_url" ]; then
-      printf '%s\n' "$jq_url"
-      return 0
-    fi
-    return 1
-  fi
-  local url name
-  while IFS= read -r url; do
-    [ -n "$url" ] || continue
-    name="${url##*/}"
-    if grep -Eq "$pattern" <<< "$name"; then
-      printf '%s\n' "$url"
-      return 0
-    fi
-  done < <(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"//;s/"$//' || true)
   return 1
 }
 
@@ -658,59 +813,155 @@ parse_asset_url_html() {
     [ -n "$href" ] || continue
     name="${href##*/}"
     if grep -Eq "$pattern" <<< "$name"; then
-      printf 'https://github.com%s\n' "$href"
+      printf '%s%s\n' "$GITHUB_BASE" "$href"
       return 0
     fi
   done < <(grep -Eo 'href="/[^"]+/releases/download/[^"]+"' | sed 's/^href="//;s/"$//' || true)
   return 1
 }
 
+gh_latest_tag() {
+  local repo="$1" loc="" tag=""
+  # 1-RTT header-only redirect inspection (avoids downloading full release HTML page)
+  loc="$(fetch_head_noredir "${GITHUB_BASE}/${repo}/releases/latest" 2>/dev/null \
+    | tr -d '\r' \
+    | awk 'tolower($1)=="location:" { print $2; exit }' || true)"
+  if [ -z "$loc" ]; then
+    loc="$(fetch -I -o /dev/null -w '%{url_effective}' "${GITHUB_BASE}/${repo}/releases/latest" 2>/dev/null || true)"
+  fi
+  if [ -z "$loc" ]; then
+    loc="$(fetch -o /dev/null -w '%{url_effective}' "${GITHUB_BASE}/${repo}/releases/latest" 2>/dev/null || true)"
+  fi
+  loc="${loc%%\?*}"
+  loc="${loc%/}"
+  tag="${loc##*/}"
+  if [ -n "$tag" ] && [ "$tag" != "latest" ]; then
+    printf '%s\n' "$tag"
+    return 0
+  fi
+  return 1
+}
+
 gh_latest_url() {
   local repo="$1" pattern="$2" json=""
 
-  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  if [ "$HAS_GH_AUTH" -eq 1 ]; then
     json="$(gh api "repos/${repo}/releases/latest" 2>/dev/null || true)"
   fi
   if [ -z "$json" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
-    json="$(fetch -H "Authorization: Bearer ${GITHUB_TOKEN}" "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
+    json="$(fetch_text -H "Authorization: Bearer ${GITHUB_TOKEN}" "${GITHUB_API_BASE}/repos/${repo}/releases/latest" 2>/dev/null || true)"
   fi
   if [ -n "$json" ]; then
     printf '%s' "$json" | parse_asset_url_json "$pattern" && return 0
   fi
 
-  # Zero-API-quota fallback via releases/latest redirect + expanded_assets HTML (no Python required)
-  local latest_url tag html
-  latest_url="$(fetch -o /dev/null -w '%{url_effective}' "https://github.com/${repo}/releases/latest" 2>/dev/null || true)"
-  tag="${latest_url##*/}"
-  if [ -n "$tag" ] && [ "$tag" != "latest" ]; then
-    html="$(fetch "https://github.com/${repo}/releases/expanded_assets/${tag}" 2>/dev/null || true)"
+  # Zero-API-quota fallback via header-only releases/latest redirect + expanded_assets HTML
+  local tag html
+  tag="$(gh_latest_tag "$repo" || true)"
+  if [ -n "$tag" ]; then
+    html="$(fetch_text "${GITHUB_BASE}/${repo}/releases/expanded_assets/${tag}" 2>/dev/null || true)"
     if [ -n "$html" ]; then
       printf '%s' "$html" | parse_asset_url_html "$pattern" && return 0
     fi
   fi
 
   # Final fallback: unauthenticated REST API
-  json="$(fetch "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)"
+  json="$(fetch_text "${GITHUB_API_BASE}/repos/${repo}/releases/latest" 2>/dev/null || true)"
   [ -n "$json" ] || return 1
   printf '%s' "$json" | parse_asset_url_json "$pattern"
+}
+
+MANIFEST_FILE="${TMP_DIR}/urls.tsv"
+MANIFEST_FETCHED=0
+prefetch_manifest() {
+  [ "$MANIFEST_FETCHED" -eq 0 ] || return 0
+  MANIFEST_FETCHED=1
+  if fetch_optional "${BUNDLE_BASE}/urls.tsv" -o "${MANIFEST_FILE}.tmp" 2>/dev/null; then
+    mv -f "${MANIFEST_FILE}.tmp" "$MANIFEST_FILE" 2>/dev/null || true
+  else
+    rm -f "${MANIFEST_FILE}.tmp"
+  fi
+}
+
+lookup_manifest_url() {
+  local cmd="$1"
+  [ -s "$MANIFEST_FILE" ] || return 1
+  awk -F'\t' -v p="$PLATFORM_LABEL" -v c="$cmd" '$1 == p && $2 == c && $3 != "" { print $3; exit }' "$MANIFEST_FILE"
 }
 
 record_skip() {
   printf '%s\n' "$1" >> "${TMP_DIR}/skipped_tools"
 }
 
+download_extract_and_install() {
+  local cmd="$1" url="$2" bin_name="$3" work="$4"
+  rm -rf "$work"
+  mkdir -p "$work"
+
+  case "$url" in
+    *.tar.zst)
+      [ "$HAS_ZSTD" -eq 1 ] || return 1
+      fetch "$url" | extract_tar_stream tar.zst "$work" || return 1
+      ;;
+    *.tar.gz|*.tgz)
+      fetch "$url" | extract_tar_stream tar.gz "$work" || return 1
+      ;;
+    *.tar.xz)
+      fetch "$url" | extract_tar_stream tar.xz "$work" || return 1
+      ;;
+    *.zip)
+      fetch "$url" -o "${work}/pkg.zip" || return 1
+      if [ "$HAS_UNZIP" -eq 1 ]; then
+        unzip -q -o "${work}/pkg.zip" -d "$work" || return 1
+      elif [ "$HAS_PYTHON" -eq 1 ]; then
+        "$PYTHON_BIN" -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${work}/pkg.zip" "$work" || return 1
+      else
+        echo "WARN: neither unzip nor python3 available to extract ${cmd}" >&2
+        return 2
+      fi
+      ;;
+    *)
+      fetch "$url" -o "${work}/${bin_name}" || return 1
+      ;;
+  esac
+
+  local found
+  found="$(find "$work" -type f -name "$bin_name" | head -n 1)"
+  [ -n "$found" ] || return 3
+  chmod +x "$found"
+  if ! bin_exec_ok "$found"; then
+    return 4
+  fi
+  mv -f "$found" "${BIN_DIR}/${cmd}"
+  chmod +x "${BIN_DIR}/${cmd}"
+  return 0
+}
+
 install_bin() {
   local cmd="$1" source="$2" pattern="${3:-}" bin_name="${4:-$1}" fallback_pattern="${5:-}"
-  if [ "$FORCE" -eq 0 ]; then
-    if bin_exec_ok "${BIN_DIR}/${cmd}"; then
-      return 0
-    fi
-    if loc="$(command -v "$cmd" 2>/dev/null)" && [ "$loc" != "${BIN_DIR}/${cmd}" ] && bin_exec_ok "$loc"; then
-      return 0
-    fi
+  if cmd_already_installed "$cmd"; then
+    return 0
   fi
 
-  local url="" work
+  local work="${TMP_DIR}/dl_${cmd}"
+  local rc=0
+
+  # 1. Fast path: try pre-resolved direct URL from urls.tsv manifest (zero GitHub API/HTML calls)
+  case "$source" in
+    https://*|http://*) ;;
+    *)
+      local manifest_url=""
+      manifest_url="$(lookup_manifest_url "$cmd" || true)"
+      if [ -n "$manifest_url" ]; then
+        if download_extract_and_install "$cmd" "$manifest_url" "$bin_name" "$work" 2>/dev/null; then
+          return 0
+        fi
+      fi
+      ;;
+  esac
+
+  # 2. Standard path: direct URL or resolve latest release asset
+  local url=""
   case "$source" in
     https://*|http://*) url="$source" ;;
     *)
@@ -728,154 +979,302 @@ install_bin() {
       ;;
   esac
 
-  work="${TMP_DIR}/dl_${cmd}"
-  mkdir -p "$work"
-  case "$url" in
-    *.tar.gz|*.tgz)
-      if ! fetch "$url" | tar -xz -C "$work"; then
-        echo "WARN: failed to download/extract ${cmd}" >&2
-        record_skip "$cmd"
-        return 0
-      fi
+  download_extract_and_install "$cmd" "$url" "$bin_name" "$work" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) record_skip "$cmd" ;;
+    3)
+      echo "WARN: binary ${bin_name} not found in archive for ${cmd}" >&2
+      record_skip "$cmd"
       ;;
-    *.tar.xz)
-      if ! fetch "$url" | tar -xJ -C "$work"; then
-        echo "WARN: failed to download/extract ${cmd}" >&2
-        record_skip "$cmd"
-        return 0
-      fi
-      ;;
-    *.zip)
-      if ! fetch "$url" -o "${work}/pkg.zip"; then
-        echo "WARN: failed to download ${cmd}" >&2
-        record_skip "$cmd"
-        return 0
-      fi
-      if command -v unzip >/dev/null 2>&1; then
-        unzip -q -o "${work}/pkg.zip" -d "$work"
-      elif [ "$HAS_PYTHON" -eq 1 ]; then
-        "$PYTHON_BIN" -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${work}/pkg.zip" "$work"
-      else
-        echo "WARN: neither unzip nor python3 available to extract ${cmd}" >&2
-        record_skip "$cmd"
-        return 0
-      fi
-      ;;
-    *)
-      if ! fetch "$url" -o "${work}/${bin_name}"; then
-        echo "WARN: failed to download ${cmd}" >&2
-        record_skip "$cmd"
-        return 0
-      fi
-      ;;
-  esac
-
-  local found
-  found="$(find "$work" -type f -name "$bin_name" | head -n 1)"
-  if [ -n "$found" ]; then
-    chmod +x "$found"
-    if ! bin_exec_ok "$found"; then
+    4)
       echo "WARN: downloaded binary for ${cmd} is not runnable on ${PLATFORM_LABEL}; skipping." >&2
       record_skip "$cmd"
-      return 0
+      ;;
+    *)
+      echo "WARN: failed to download/extract ${cmd}" >&2
+      record_skip "$cmd"
+      ;;
+  esac
+}
+
+# Single-pass streaming bundle download + concurrent SHA256 calculation into atomic staging dir
+stream_and_extract_verified() {
+  local url="$1" ext="$2" dest="$3" hash_out="$4"
+  local hash_fifo="${TMP_DIR}/bundle_hash_${ext}.fifo"
+  rm -f "$hash_fifo" "$hash_out"
+
+  if [ "$HAS_TEE" -eq 1 ] && mkfifo "$hash_fifo" 2>/dev/null; then
+    sha256sum < "$hash_fifo" > "$hash_out" &
+    local hash_pid=$!
+    local ok=0
+    if fetch "$url" 2>/dev/null | tee "$hash_fifo" | extract_tar_stream_drain "$ext" "$dest" 2>/dev/null; then
+      ok=1
     fi
-    cp "$found" "${BIN_DIR}/${cmd}"
-    chmod +x "${BIN_DIR}/${cmd}"
-  else
-    echo "WARN: binary ${bin_name} not found in archive for ${cmd}" >&2
-    record_skip "$cmd"
+    wait "$hash_pid" 2>/dev/null || true
+    rm -f "$hash_fifo"
+    [ "$ok" -eq 1 ] && [ -s "$hash_out" ]
+    return $?
+  fi
+
+  # Fallback when tee/mkfifo is unavailable
+  local archive="${TMP_DIR}/bundle.${ext}"
+  fetch "$url" -o "$archive" 2>/dev/null || return 1
+  sha256sum "$archive" > "$hash_out" || return 1
+  extract_tar_stream "$ext" "$dest" < "$archive" 2>/dev/null
+}
+
+lookup_expected_sha256() {
+  local sums_file="$1" bundle_name="$2"
+  [ -s "$sums_file" ] || return 1
+  awk -v name="$bundle_name" '$2 == name || $2 == ("*" name) { print tolower($1); exit }' "$sums_file"
+}
+
+finalize_bundle_dir() {
+  local src_dir="$1" is_staged="$2"
+  if [ -d "${src_dir}/.bundle-meta" ]; then
+    if [ "$CUSTOM_INSTALLED" -eq 0 ] && [ "$REF" = "main" ]; then
+      if [ -d "${src_dir}/.bundle-meta/ai_kit" ]; then
+        rm -rf "${LIB_DIR}/ai_kit"
+        mv "${src_dir}/.bundle-meta/ai_kit" "${LIB_DIR}/ai_kit"
+        # Only rewrite wrappers if bundled wrappers lack portable relative lookup
+        if ! ai_kit_wrappers_portable "$src_dir"; then
+          write_ai_kit_wrappers "$src_dir"
+        fi
+        CUSTOM_INSTALLED=1
+      fi
+      if [ "$WITH_SKILL" -eq 1 ] && [ -f "${src_dir}/.bundle-meta/SKILL.md" ]; then
+        mkdir -p "$SKILL_DIR"
+        mv "${src_dir}/.bundle-meta/SKILL.md" "${SKILL_DIR}/SKILL.md"
+        echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+      fi
+    fi
+    rm -rf "${src_dir}/.bundle-meta"
+  fi
+
+  ensure_dir_executables "$src_dir"
+
+  if [ "$is_staged" -eq 1 ]; then
+    local item
+    for item in "${src_dir}"/*; do
+      [ -e "$item" ] || [ -L "$item" ] || continue
+      mv -f "$item" "${BIN_DIR}/"
+    done
+    rm -rf "$src_dir"
+    STAGING_DIR=""
   fi
 }
 
-# Fast path: single-request all-in-one prebuilt bundle from GitHub Releases (Linux x86_64)
+# Prebuilt bundle fast-path:
+#   - Linux x86_64: always try single-request bundle directly (parallel SHA256SUMS + 1-pass stream/verify/extract)
+#   - Linux aarch64 (or Android with --no-pkg): auto-probe SHA256SUMS.txt once; if a matching bundle exists, use it
 BUNDLE_INSTALLED=0
+SUMS_FILE="${TMP_DIR}/SHA256SUMS.txt"
+SUMS_PID=""
+
 if [ "$USE_BUNDLE" -eq 1 ]; then
-  BUNDLE_BASE="https://github.com/${REPO}/releases/download/${BUNDLE_TAG}"
+  if [ "$IS_ANDROID" -eq 1 ] && [ "$HAS_PKG" -eq 1 ] && [ "$NO_PKG" -eq 0 ]; then
+    echo "INFO: detected ${PLATFORM_LABEL} (Bionic); using native pkg + static/musl ARM64 path." >&2
+    USE_BUNDLE=0
+  elif [ "$ARCH_NORM" != "x86_64" ]; then
+    # Check once whether a prebuilt bundle for this platform is published in BUNDLE_TAG
+    if fetch_optional "${BUNDLE_BASE}/SHA256SUMS.txt" -o "$SUMS_FILE" 2>/dev/null \
+         && grep -qE "[[:space:]]+\*?${MODE}-${PLATFORM_LABEL}\.tar\.(zst|gz)$" "$SUMS_FILE"; then
+      : # Matching prebuilt bundle exists; proceed on bundle fast-path
+    else
+      if [ "$IS_ANDROID" -eq 1 ]; then
+        echo "INFO: detected ${PLATFORM_LABEL} (Bionic); using static/musl ARM64 path." >&2
+      else
+        echo "INFO: prebuilt bundles require Linux x86_64 (detected ${PLATFORM_LABEL}); using upstream ${ARCH_NORM} downloads." >&2
+      fi
+      USE_BUNDLE=0
+    fi
+  fi
+fi
+
+if [ "$USE_BUNDLE" -eq 1 ]; then
   EXTS=("tar.gz")
-  if command -v zstd >/dev/null 2>&1; then
+  if [ "$HAS_ZSTD" -eq 1 ]; then
     EXTS=("tar.zst" "tar.gz")
   fi
 
-  SUMS_PID=""
-  if [ "$NO_VERIFY" -eq 0 ] && command -v sha256sum >/dev/null 2>&1; then
-    fetch "${BUNDLE_BASE}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null &
+  if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ] && [ ! -s "$SUMS_FILE" ]; then
+    fetch "${BUNDLE_BASE}/SHA256SUMS.txt" -o "$SUMS_FILE" 2>/dev/null &
     SUMS_PID=$!
   fi
 
   for ext in "${EXTS[@]}"; do
-    BUNDLE_NAME="${MODE}-linux-x86_64.${ext}"
-    if [ "$NO_VERIFY" -eq 1 ]; then
-      if [ "$ext" = "tar.zst" ]; then
-        if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | zstd -d -q | tar -xf - -C "$BIN_DIR"; then
-          BUNDLE_INSTALLED=1
-          break
-        fi
-      else
-        if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | tar -xzf - -C "$BIN_DIR"; then
-          BUNDLE_INSTALLED=1
-          break
-        fi
+    BUNDLE_NAME="${MODE}-${PLATFORM_LABEL}.${ext}"
+    if [ "$NO_VERIFY" -eq 1 ] || [ "$HAS_SHA256SUM" -eq 0 ]; then
+      if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | extract_tar_stream "$ext" "$BIN_DIR" 2>/dev/null; then
+        finalize_bundle_dir "$BIN_DIR" 0
+        BUNDLE_INSTALLED=1
+        break
       fi
     else
-      if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" -o "${TMP_DIR}/${BUNDLE_NAME}" 2>/dev/null; then
+      STAGING_DIR="$(mktemp -d "${BIN_DIR}/.staging.XXXXXX")"
+      HASH_OUT="${TMP_DIR}/bundle_actual.sha256"
+      if stream_and_extract_verified "${BUNDLE_BASE}/${BUNDLE_NAME}" "$ext" "$STAGING_DIR" "$HASH_OUT"; then
         VERIFY_OK=1
         if [ -n "$SUMS_PID" ]; then
           wait "$SUMS_PID" 2>/dev/null || true
           SUMS_PID=""
         fi
-        if [ -s "${TMP_DIR}/SHA256SUMS.txt" ] && grep -q "  ${BUNDLE_NAME}$" "${TMP_DIR}/SHA256SUMS.txt"; then
-          if ! (cd "$TMP_DIR" && grep "  ${BUNDLE_NAME}$" SHA256SUMS.txt | sha256sum -c - >/dev/null 2>&1); then
+        EXPECTED_SHA="$(lookup_expected_sha256 "$SUMS_FILE" "$BUNDLE_NAME" || true)"
+        if [ -n "$EXPECTED_SHA" ]; then
+          ACTUAL_SHA=""
+          read -r ACTUAL_SHA _ < "$HASH_OUT" || true
+          ACTUAL_SHA="$(printf '%s' "$ACTUAL_SHA" | tr 'A-F' 'a-f')"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
             VERIFY_OK=0
           fi
         fi
         if [ "$VERIFY_OK" -eq 1 ]; then
-          if [ "$ext" = "tar.zst" ]; then
-            zstd -d -q -c "${TMP_DIR}/${BUNDLE_NAME}" | tar -xf - -C "$BIN_DIR"
-          else
-            tar -xzf "${TMP_DIR}/${BUNDLE_NAME}" -C "$BIN_DIR"
-          fi
+          finalize_bundle_dir "$STAGING_DIR" 1
           BUNDLE_INSTALLED=1
           break
+        else
+          rm -rf "$STAGING_DIR"
+          STAGING_DIR=""
+          break
         fi
+      else
+        rm -rf "$STAGING_DIR"
+        STAGING_DIR=""
       fi
     fi
   done
 
   if [ -n "$SUMS_PID" ]; then
     wait "$SUMS_PID" 2>/dev/null || true
-  fi
-
-  if [ "$BUNDLE_INSTALLED" -eq 1 ]; then
-    if [ -d "${BIN_DIR}/.bundle-meta" ]; then
-      if [ "$CUSTOM_INSTALLED" -eq 0 ] && [ "$REF" = "main" ]; then
-        if [ -d "${BIN_DIR}/.bundle-meta/ai_kit" ]; then
-          rm -rf "${LIB_DIR}/ai_kit"
-          mv "${BIN_DIR}/.bundle-meta/ai_kit" "${LIB_DIR}/ai_kit"
-          # Ensure wrappers resolve ai_kit relative to BIN_DIR across HOME/user mismatches
-          write_ai_kit_wrappers
-          CUSTOM_INSTALLED=1
-        fi
-        if [ "$WITH_SKILL" -eq 1 ] && [ -f "${BIN_DIR}/.bundle-meta/SKILL.md" ]; then
-          mkdir -p "$SKILL_DIR"
-          mv "${BIN_DIR}/.bundle-meta/SKILL.md" "${SKILL_DIR}/SKILL.md"
-          echo "Skill installed to ${SKILL_DIR}/SKILL.md"
-        fi
-      fi
-      rm -rf "${BIN_DIR}/.bundle-meta"
-    fi
-    find "$BIN_DIR" -maxdepth 1 -type f ! -name '.*' -exec chmod +x {} + 2>/dev/null || true
+    SUMS_PID=""
   fi
 fi
 
-# Fetch repo tarball only if custom helpers were not installed locally or via bundle
+# Android/Termux Bionic native package bootstrap — batched apt-cache + fully overlapped with GitHub downloads
+PKG_PID=""
+PKG_CMDS_SET=","
+PKG_HAS_PYTHON=0
+PKG_UPDATED=0
+CUSTOM_STAGE_DIR=""
+CUSTOM_STAGE_PID=""
+CUSTOM_STAGE_MARKER="${TMP_DIR}/custom_installed"
+PIDS=()
+
+ensure_pkg_index() {
+  if [ "$PKG_UPDATED" -eq 0 ]; then
+    PKG_UPDATED=1
+    DEBIAN_FRONTEND=noninteractive pkg update -y >/dev/null 2>&1 || true
+  fi
+}
+
+# Query apt-cache once for all candidate packages instead of forking per tool
+query_apt_available_set() {
+  local out=""
+  if command -v apt-cache >/dev/null 2>&1; then
+    out="$(apt-cache show "$@" 2>/dev/null | awk '/^Package:/ { print $2 }' | sort -u || true)"
+  else
+    out="$(printf '%s\n' "$@")"
+  fi
+  printf '%s\n' "$out"
+}
+
+is_in_csv_set() {
+  local set_csv="$1" item="$2"
+  case "$set_csv" in
+    *",${item},"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if [ "$BUNDLE_INSTALLED" -eq 0 ] && [ "$IS_ANDROID" -eq 1 ] && [ "$HAS_PKG" -eq 1 ] && [ "$NO_PKG" -eq 0 ]; then
+  CANDIDATE_PKGS=()
+  CANDIDATE_PAIRS=()
+  if [ "$HAS_PYTHON" -eq 0 ]; then
+    CANDIDATE_PKGS+=("python")
+  fi
+
+  TOOL_SPECS=(
+    "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
+    "minimal:uv"
+    "core:sd" "core:yq" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
+    "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb"
+  )
+  for spec in "${TOOL_SPECS[@]}"; do
+    tier="${spec%%:*}"
+    cmd="${spec##*:}"
+    should_install "$cmd" "$tier" || continue
+    cmd_already_installed "$cmd" && continue
+    pkg_name="$(termux_pkg_for "$cmd")"
+    [ -n "$pkg_name" ] || continue
+    CANDIDATE_PKGS+=("$pkg_name")
+    CANDIDATE_PAIRS+=("${cmd}:${pkg_name}")
+  done
+
+  PKG_LIST=()
+  if [ "${#CANDIDATE_PKGS[@]}" -gt 0 ]; then
+    AVAIL_RAW="$(query_apt_available_set "${CANDIDATE_PKGS[@]}")"
+    AVAIL_CSV=","
+    while IFS= read -r _p; do
+      [ -n "$_p" ] && AVAIL_CSV="${AVAIL_CSV}${_p},"
+    done <<< "$AVAIL_RAW"
+
+    # Refresh pkg index once ONLY if any candidate was missing from local cache
+    MISSING_ANY=0
+    for _cand in "${CANDIDATE_PKGS[@]}"; do
+      if ! is_in_csv_set "$AVAIL_CSV" "$_cand"; then
+        MISSING_ANY=1
+        break
+      fi
+    done
+    if [ "$MISSING_ANY" -eq 1 ] && [ "$PKG_UPDATED" -eq 0 ]; then
+      ensure_pkg_index
+      AVAIL_RAW="$(query_apt_available_set "${CANDIDATE_PKGS[@]}")"
+      AVAIL_CSV=","
+      while IFS= read -r _p; do
+        [ -n "$_p" ] && AVAIL_CSV="${AVAIL_CSV}${_p},"
+      done <<< "$AVAIL_RAW"
+    fi
+
+    if [ "$HAS_PYTHON" -eq 0 ] && is_in_csv_set "$AVAIL_CSV" "python"; then
+      PKG_LIST+=("python")
+      PKG_HAS_PYTHON=1
+    fi
+    for pair in "${CANDIDATE_PAIRS[@]}"; do
+      cmd="${pair%%:*}"
+      pkg_name="${pair##*:}"
+      if is_in_csv_set "$AVAIL_CSV" "$pkg_name"; then
+        PKG_LIST+=("$pkg_name")
+        PKG_CMDS_SET="${PKG_CMDS_SET}${cmd},"
+      fi
+    done
+  fi
+
+  if [ "${#PKG_LIST[@]}" -gt 0 ]; then
+    echo "INFO: installing Android ARM64 packages via pkg: ${PKG_LIST[*]}" >&2
+    (
+      if ! DEBIAN_FRONTEND=noninteractive pkg install -y "${PKG_LIST[@]}" >/dev/null 2>&1; then
+        echo "WARN: batch pkg install failed; retrying individual packages where possible." >&2
+        for p in "${PKG_LIST[@]}"; do
+          DEBIAN_FRONTEND=noninteractive pkg install -y "$p" >/dev/null 2>&1 || true
+        done
+      fi
+    ) &
+    PKG_PID=$!
+  fi
+fi
+
+# Start custom helper download/staging in parallel (when not installed locally or via bundle)
 if [ "$CUSTOM_INSTALLED" -eq 0 ]; then
   if [ "$HAS_PYTHON" -eq 1 ]; then
-    mkdir -p "${TMP_DIR}/repo"
-    fetch "https://github.com/${REPO}/archive/${REF}.tar.gz" | tar -xz --strip-components=1 -C "${TMP_DIR}/repo"
-    if install_custom_from_repo "${TMP_DIR}/repo"; then
-      CUSTOM_INSTALLED=1
-    fi
+    fetch_custom_helpers_into "$BIN_DIR" "$LIB_DIR" "$SKILL_DIR" "$CUSTOM_STAGE_MARKER" &
+    CUSTOM_STAGE_PID=$!
+  elif [ "$PKG_HAS_PYTHON" -eq 1 ]; then
+    # Overlap download/extract with pkg install python; commit into BIN_DIR/LIB_DIR once python is confirmed
+    CUSTOM_STAGE_DIR="${TMP_DIR}/custom_stage"
+    fetch_custom_helpers_into "${CUSTOM_STAGE_DIR}/bin" "${CUSTOM_STAGE_DIR}/lib" "${CUSTOM_STAGE_DIR}/skill" "$CUSTOM_STAGE_MARKER" &
+    CUSTOM_STAGE_PID=$!
   else
     if [ "$IS_ANDROID" -eq 1 ]; then
       echo "WARN: python3 not found; skipping Python helpers (bin/* and ai-kit). Install with: pkg install -y python" >&2
@@ -885,108 +1284,154 @@ if [ "$CUSTOM_INSTALLED" -eq 0 ]; then
   fi
 fi
 
-# Fallback or --only / aarch64 mode: install remaining requested binaries in parallel
+# Fallback or --only / aarch64 / Android non-pkg mode: install requested binaries in parallel
 if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
-  PIDS=()
+  init_gh_auth
+  prefetch_manifest
+
+  # Spawn only tools matching the phase filter:
+  #   phase="non-pkg": skip commands currently being installed by pkg (runs overlapped with pkg!)
+  #   phase="pkg-only": only commands that were queued for pkg (catches any pkg failure after wait)
+  #   phase="all": spawn all requested tools
   spawn_if() {
-    local tier="$1"; shift
+    local phase="$1" tier="$2"; shift 2
     local cmd="$1"
-    if should_install "$cmd" "$tier"; then
-      install_bin "$@" &
-      PIDS+=($!)
-    fi
+    should_install "$cmd" "$tier" || return 0
+    case "$phase" in
+      non-pkg)  is_in_csv_set "$PKG_CMDS_SET" "$cmd" && return 0 ;;
+      pkg-only) is_in_csv_set "$PKG_CMDS_SET" "$cmd" || return 0 ;;
+      all)      ;;
+    esac
+    install_bin "$@" &
+    PIDS+=($!)
   }
 
   # On Android Bionic, skip upstream gnu-only binaries (dynamic glibc linker is absent).
   skip_unsupported() {
-    local tier="$1" cmd="$2" reason="$3"
-    if should_install "$cmd" "$tier"; then
-      if [ "$FORCE" -eq 0 ]; then
-        if bin_exec_ok "${BIN_DIR}/${cmd}"; then
-          return 0
-        fi
-        if loc="$(command -v "$cmd" 2>/dev/null)" && [ "$loc" != "${BIN_DIR}/${cmd}" ] && bin_exec_ok "$loc"; then
-          return 0
-        fi
+    local phase="$1" tier="$2" cmd="$3" reason="$4"
+    should_install "$cmd" "$tier" || return 0
+    case "$phase" in
+      non-pkg)  is_in_csv_set "$PKG_CMDS_SET" "$cmd" && return 0 ;;
+      pkg-only) is_in_csv_set "$PKG_CMDS_SET" "$cmd" || return 0 ;;
+      all)      ;;
+    esac
+    cmd_already_installed "$cmd" && return 0
+    echo "INFO: skipping ${cmd} on ${PLATFORM_LABEL} (${reason})." >&2
+    record_skip "$cmd"
+  }
+
+  dispatch_tools_for_phase() {
+    local phase="$1"
+    if [ "$ARCH_NORM" = "aarch64" ]; then
+      # Slim tier
+      spawn_if "$phase" slim    rtk      "rtk-ai/rtk"            'rtk-aarch64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" slim    rg       "BurntSushi/ripgrep"    'ripgrep-.*-aarch64-unknown-linux-musl\.tar\.gz$' "rg" "$([ "$IS_ANDROID" -eq 0 ] && echo 'ripgrep-.*-aarch64-unknown-linux-gnu\.tar\.gz$' || true)"
+      spawn_if "$phase" slim    fd       "sharkdp/fd"            'fd-.*-aarch64-unknown-linux-musl\.tar\.gz$'
+      if [ "$IS_ANDROID" -eq 0 ]; then
+        spawn_if "$phase" slim  tokei    "XAMPPRocky/tokei"      'tokei-aarch64-unknown-linux-gnu\.tar\.gz$'
+        spawn_if "$phase" slim  eza      "eza-community/eza"     'eza_aarch64-unknown-linux-gnu\.tar\.gz$'
+      else
+        skip_unsupported "$phase" slim tokei "no static/musl aarch64 release; install via pkg install tokei"
+        skip_unsupported "$phase" slim eza   "no static/musl aarch64 release; install via pkg install eza"
       fi
-      echo "INFO: skipping ${cmd} on ${PLATFORM_LABEL} (${reason})." >&2
-      record_skip "$cmd"
+
+      # Minimal tier
+      spawn_if "$phase" minimal uv       "astral-sh/uv"          'uv-aarch64-unknown-linux-musl\.tar\.gz$'
+      if [ "$MODE" = "minimal" ]; then
+        spawn_if "$phase" minimal rtk    "rtk-ai/rtk"            'rtk-aarch64-unknown-linux-musl\.tar\.gz$'
+      fi
+
+      # Core tier
+      spawn_if "$phase" core    sd       "chmln/sd"              'sd-.*-aarch64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" core    yq       "mikefarah/yq"          'yq_linux_arm64$'                                  "yq"
+      skip_unsupported "$phase" core mdq   "no prebuilt Linux aarch64 release; use cargo install"
+      skip_unsupported "$phase" core htmlq "no prebuilt Linux aarch64 release; use cargo install"
+      if [ "$IS_ANDROID" -eq 0 ]; then
+        spawn_if "$phase" core  difft    "Wilfred/difftastic"    'difft-.*aarch64-unknown-linux-gnu\.tar\.gz$'
+      else
+        skip_unsupported "$phase" core difft "no static/musl aarch64 release; install via pkg install difftastic"
+      fi
+      spawn_if "$phase" core    ast-grep "ast-grep/ast-grep"     'app-aarch64-unknown-linux-musl\.zip$'             "ast-grep" "$([ "$IS_ANDROID" -eq 0 ] && echo 'app-aarch64-unknown-linux-gnu\.zip$' || true)"
+      spawn_if "$phase" core    ruff     "astral-sh/ruff"        'ruff-aarch64-unknown-linux-musl\.tar\.gz$'
+
+      # Full tier
+      spawn_if "$phase" full    dasel    "TomWright/dasel"       'dasel_linux_arm64$'                               "dasel"
+      skip_unsupported "$phase" full ruplacer "no prebuilt Linux aarch64 release; use cargo install"
+      spawn_if "$phase" full    f2       "ayoisaiah/f2"          'f2_.*_linux_arm64\.tar\.gz$'
+      spawn_if "$phase" full    lychee   "lycheeverse/lychee"    'lychee-.*aarch64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" full    duckdb   "duckdb/duckdb"         'duckdb[-_]cli-linux-arm64-musl\.tar\.gz$'         "duckdb" "$([ "$IS_ANDROID" -eq 0 ] && echo 'duckdb[-_]cli-linux-arm64\.tar\.gz$' || true)"
+    else
+      # Linux x86_64 upstream fallback (unchanged targets)
+      spawn_if "$phase" slim    rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" slim    rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" slim    fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" slim    tokei    "${GITHUB_BASE}/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
+      spawn_if "$phase" slim    eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
+
+      # Minimal tier
+      spawn_if "$phase" minimal uv       "astral-sh/uv"          'uv-x86_64-unknown-linux-musl\.tar\.gz$'
+      if [ "$MODE" = "minimal" ]; then
+        spawn_if "$phase" minimal rtk    "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
+      fi
+
+      # Core tier
+      spawn_if "$phase" core    sd       "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" core    yq       "mikefarah/yq"          'yq_linux_amd64$'                                  "yq"
+      spawn_if "$phase" core    mdq      "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
+      spawn_if "$phase" core    htmlq    "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
+      spawn_if "$phase" core    difft    "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" core    ast-grep "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'               "ast-grep"
+      spawn_if "$phase" core    ruff     "astral-sh/ruff"        'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
+
+      # Full tier
+      spawn_if "$phase" full    dasel    "TomWright/dasel"       'dasel_linux_amd64$'                               "dasel"
+      spawn_if "$phase" full    ruplacer "your-tools/ruplacer"   'ruplacer-.*x86_64-unknown-linux-gnu\.tar\.xz$'
+      spawn_if "$phase" full    f2       "ayoisaiah/f2"          'f2_.*_linux_amd64\.tar\.gz$'
+      spawn_if "$phase" full    lychee   "lycheeverse/lychee"    'lychee-.*x86_64-unknown-linux-musl\.tar\.gz$'
+      spawn_if "$phase" full    duckdb   "duckdb/duckdb"         'duckdb[-_]cli-linux-amd64\.tar\.gz$'              "duckdb"
     fi
   }
 
-  if [ "$ARCH_NORM" = "aarch64" ]; then
-    # Slim tier
-    spawn_if slim    rtk      "rtk-ai/rtk"            'rtk-aarch64-unknown-linux-musl\.tar\.gz$'
-    spawn_if slim    rg       "BurntSushi/ripgrep"    'ripgrep-.*-aarch64-unknown-linux-musl\.tar\.gz$' "rg" "$([ "$IS_ANDROID" -eq 0 ] && echo 'ripgrep-.*-aarch64-unknown-linux-gnu\.tar\.gz$' || true)"
-    spawn_if slim    fd       "sharkdp/fd"            'fd-.*-aarch64-unknown-linux-musl\.tar\.gz$'
-    if [ "$IS_ANDROID" -eq 0 ]; then
-      spawn_if slim  tokei    "XAMPPRocky/tokei"      'tokei-aarch64-unknown-linux-gnu\.tar\.gz$'
-      spawn_if slim  eza      "eza-community/eza"     'eza_aarch64-unknown-linux-gnu\.tar\.gz$'
-    else
-      skip_unsupported slim tokei "no static/musl aarch64 release; install via pkg install tokei"
-      skip_unsupported slim eza   "no static/musl aarch64 release; install via pkg install eza"
-    fi
-
-    # Minimal tier
-    spawn_if minimal uv       "astral-sh/uv"          'uv-aarch64-unknown-linux-musl\.tar\.gz$'
-    if [ "$MODE" = "minimal" ]; then
-      spawn_if minimal rtk    "rtk-ai/rtk"            'rtk-aarch64-unknown-linux-musl\.tar\.gz$'
-    fi
-
-    # Core tier
-    spawn_if core    sd       "chmln/sd"              'sd-.*-aarch64-unknown-linux-musl\.tar\.gz$'
-    spawn_if core    yq       "mikefarah/yq"          'yq_linux_arm64$'                                  "yq"
-    skip_unsupported core mdq   "no prebuilt Linux aarch64 release; use cargo install"
-    skip_unsupported core htmlq "no prebuilt Linux aarch64 release; use cargo install"
-    if [ "$IS_ANDROID" -eq 0 ]; then
-      spawn_if core  difft    "Wilfred/difftastic"    'difft-.*aarch64-unknown-linux-gnu\.tar\.gz$'
-    else
-      skip_unsupported core difft "no static/musl aarch64 release; install via pkg install difftastic"
-    fi
-    spawn_if core    ast-grep "ast-grep/ast-grep"     'app-aarch64-unknown-linux-musl\.zip$'             "ast-grep" "$([ "$IS_ANDROID" -eq 0 ] && echo 'app-aarch64-unknown-linux-gnu\.zip$' || true)"
-    spawn_if core    ruff     "astral-sh/ruff"        'ruff-aarch64-unknown-linux-musl\.tar\.gz$'
-
-    # Full tier
-    spawn_if full    dasel    "TomWright/dasel"       'dasel_linux_arm64$'                               "dasel"
-    skip_unsupported full ruplacer "no prebuilt Linux aarch64 release; use cargo install"
-    spawn_if full    f2       "ayoisaiah/f2"          'f2_.*_linux_arm64\.tar\.gz$'
-    spawn_if full    lychee   "lycheeverse/lychee"    'lychee-.*aarch64-unknown-linux-musl\.tar\.gz$'
-    spawn_if full    duckdb   "duckdb/duckdb"         'duckdb[-_]cli-linux-arm64-musl\.tar\.gz$'         "duckdb" "$([ "$IS_ANDROID" -eq 0 ] && echo 'duckdb[-_]cli-linux-arm64\.tar\.gz$' || true)"
+  if [ -n "$PKG_PID" ]; then
+    # Start all non-pkg GitHub downloads immediately while pkg install is running
+    dispatch_tools_for_phase "non-pkg"
+    wait "$PKG_PID" || true
+    PKG_PID=""
+    hash -r
+    check_python
+    # Fallback for any package that failed during pkg install
+    dispatch_tools_for_phase "pkg-only"
   else
-    # Linux x86_64 upstream fallback (unchanged targets)
-    spawn_if slim    rtk      "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
-    spawn_if slim    rg       "BurntSushi/ripgrep"    'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-    spawn_if slim    fd       "sharkdp/fd"            'fd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-    spawn_if slim    tokei    "https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz"
-    spawn_if slim    eza      "eza-community/eza"     'eza_x86_64-unknown-linux-musl\.tar\.gz$'
-
-    # Minimal tier
-    spawn_if minimal uv       "astral-sh/uv"          'uv-x86_64-unknown-linux-musl\.tar\.gz$'
-    if [ "$MODE" = "minimal" ]; then
-      spawn_if minimal rtk    "rtk-ai/rtk"            'rtk-x86_64-unknown-linux-musl\.tar\.gz$'
-    fi
-
-    # Core tier
-    spawn_if core    sd       "chmln/sd"              'sd-.*-x86_64-unknown-linux-musl\.tar\.gz$'
-    spawn_if core    yq       "mikefarah/yq"          'yq_linux_amd64$'                                  "yq"
-    spawn_if core    mdq      "yshavit/mdq"           'mdq-linux-x64-musl\.tar\.gz$'
-    spawn_if core    htmlq    "mgdm/htmlq"            'htmlq-x86_64-linux\.tar\.gz$'
-    spawn_if core    difft    "Wilfred/difftastic"    'difft-.*x86_64-unknown-linux-musl\.tar\.gz$'
-    spawn_if core    ast-grep "ast-grep/ast-grep"     'app-x86_64-unknown-linux-gnu\.zip$'               "ast-grep"
-    spawn_if core    ruff     "astral-sh/ruff"        'ruff-x86_64-unknown-linux-musl\.tar\.gz$'
-
-    # Full tier
-    spawn_if full    dasel    "TomWright/dasel"       'dasel_linux_amd64$'                               "dasel"
-    spawn_if full    ruplacer "your-tools/ruplacer"   'ruplacer-.*x86_64-unknown-linux-gnu\.tar\.xz$'
-    spawn_if full    f2       "ayoisaiah/f2"          'f2_.*_linux_amd64\.tar\.gz$'
-    spawn_if full    lychee   "lycheeverse/lychee"    'lychee-.*x86_64-unknown-linux-musl\.tar\.gz$'
-    spawn_if full    duckdb   "duckdb/duckdb"         'duckdb[-_]cli-linux-amd64\.tar\.gz$'              "duckdb"
+    dispatch_tools_for_phase "all"
   fi
-
-  for pid in "${PIDS[@]}"; do
-    wait "$pid" || true
-  done
 fi
+
+# Wait for any background pkg job (defensive), custom helper download, and binary downloads
+if [ -n "$PKG_PID" ]; then
+  wait "$PKG_PID" || true
+  hash -r
+  check_python
+fi
+
+if [ -n "$CUSTOM_STAGE_PID" ]; then
+  wait "$CUSTOM_STAGE_PID" || true
+  if [ -f "$CUSTOM_STAGE_MARKER" ]; then
+    if [ -n "$CUSTOM_STAGE_DIR" ]; then
+      if [ "$HAS_PYTHON" -eq 1 ]; then
+        commit_staged_custom "$CUSTOM_STAGE_DIR"
+        CUSTOM_INSTALLED=1
+      else
+        echo "WARN: python3 not found; skipping Python helpers (bin/* and ai-kit). Install with: pkg install -y python" >&2
+      fi
+    else
+      CUSTOM_INSTALLED=1
+    fi
+  fi
+fi
+
+for pid in "${PIDS[@]}"; do
+  wait "$pid" || true
+done
 
 # Convenience alias: sg -> ast-grep if available
 if [ -x "${BIN_DIR}/ast-grep" ]; then
