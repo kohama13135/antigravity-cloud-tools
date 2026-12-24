@@ -203,7 +203,7 @@ paths:
 
 export const SAMPLE_ENV = `# Runtime environment configuration
 PORT=3000
-GITHUB_TOKEN=ghp_exampleMaskedValue12345
+GITHUB_TOKEN=<your-github-token>
 CURL_USER_AGENT="antigravity-cloud/1.0"
 BIN_DIR=
 export SKILL_DIR="$HOME/.agents/skills/cloud-token-tools"`;

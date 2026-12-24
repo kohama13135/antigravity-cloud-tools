@@ -437,7 +437,17 @@ export function runFoldLog(
   options: { limit?: number; match?: string; raw?: boolean } = {}
 ): ToolResult {
   const limit = Math.max(1, options.limit ?? 25);
-  const rx = options.match?.trim() ? new RegExp(options.match.trim(), 'i') : null;
+  const matchPattern = options.match?.trim() ?? '';
+  let rx: RegExp | null = null;
+  if (matchPattern) {
+    if (matchPattern.length > 200) {
+      throw new Error('Filter regex exceeds maximum length of 200 characters');
+    }
+    if (/\([^)]*[+*][^)]*\)[+*]|\([^)]*\{[^}]*\}[^)]*\)[+*]/.test(matchPattern)) {
+      throw new Error('Filter regex contains unsupported nested quantifiers');
+    }
+    rx = new RegExp(matchPattern, 'i');
+  }
   const counts = new Map<string, number>();
   const samples = new Map<string, string>();
   let total = 0;

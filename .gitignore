@@ -5,3 +5,12 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+node_modules/
+.env
+.env.*
+!.env.example
+firebase-applet-config.json
+service-account*.json
+*.pem
+*.key
+.DS_Store

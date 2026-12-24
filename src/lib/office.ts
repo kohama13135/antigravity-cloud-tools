@@ -13,6 +13,41 @@ function decodeXmlEntities(str: string): string {
     .replace(/&#x([0-9a-fA-F]+);/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
 }
 
+const MAX_XML_ENTRY_BYTES = 25 * 1024 * 1024;
+const MAX_XLSX_COL_INDEX = 16384;
+
+function readZipTextLimited(entry: JSZip.JSZipObject, maxBytes = MAX_XML_ENTRY_BYTES): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const stream = entry.nodeStream();
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      if ('destroy' in stream && typeof stream.destroy === 'function') {
+        stream.destroy();
+      }
+      reject(err);
+    };
+    stream.on('data', (chunk: Buffer | Uint8Array | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        fail(new Error(`Archive entry "${entry.name}" exceeds maximum expanded size (${Math.round(maxBytes / (1024 * 1024))} MB)`));
+        return;
+      }
+      chunks.push(buf);
+    });
+    stream.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks, total).toString('utf8'));
+    });
+    stream.on('error', (err: Error) => fail(err));
+  });
+}
+
 function extractTagTexts(xml: string, tagName: string): string {
   const re = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)</${tagName}>`, 'g');
   let out = '';
@@ -35,7 +70,7 @@ export async function runDocxPeek(
   if (!docEntry) {
     throw new Error('Invalid .docx file: missing word/document.xml');
   }
-  const xml = await docEntry.async('text');
+  const xml = await readZipTextLimited(docEntry);
   const tables = (xml.match(/<w:tbl(?:\s|>)/g) ?? []).length;
   const pMatches = xml.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) ?? [];
 
@@ -89,7 +124,7 @@ export async function runPptxPeek(
   for (const slide of slides) {
     const entry = zip.file(slide.name);
     if (!entry) continue;
-    const xml = await entry.async('text');
+    const xml = await readZipTextLimited(entry);
     const pMatches = xml.match(/<a:p(?:\s[^>]*)?>[\s\S]*?<\/a:p>/g) ?? [];
     const texts = pMatches.map((p) => extractTagTexts(p, 'a:t').trim()).filter(Boolean);
     const title = texts[0] ? texts[0].slice(0, 100) : '(no text)';
@@ -126,7 +161,7 @@ export async function runXlsxPeek(
   const sharedStrings: string[] = [];
   const ssFile = zip.file('xl/sharedStrings.xml');
   if (ssFile) {
-    const ssXml = await ssFile.async('text');
+    const ssXml = await readZipTextLimited(ssFile);
     const siMatches = ssXml.match(/<si(?:\s[^>]*)?>[\s\S]*?<\/si>/g) ?? [];
     for (const si of siMatches) {
       sharedStrings.push(extractTagTexts(si, 't'));
@@ -136,11 +171,11 @@ export async function runXlsxPeek(
   const wbFile = zip.file('xl/workbook.xml');
   const sheets: { name: string; path: string }[] = [];
   if (wbFile) {
-    const wbXml = await wbFile.async('text');
+    const wbXml = await readZipTextLimited(wbFile);
     const relsFile = zip.file('xl/_rels/workbook.xml.rels');
     const relMap = new Map<string, string>();
     if (relsFile) {
-      const relsXml = await relsFile.async('text');
+      const relsXml = await readZipTextLimited(relsFile);
       const relRe = /<Relationship\s+[^>]*?Id="([^"]+)"[^>]*?Target="([^"]+)"/g;
       let rm: RegExpExecArray | null;
       while ((rm = relRe.exec(relsXml)) !== null) {
@@ -169,7 +204,7 @@ export async function runXlsxPeek(
   for (const sheet of sheets) {
     const sf = zip.file(sheet.path);
     if (!sf) continue;
-    const xml = await sf.async('text');
+    const xml = await readZipTextLimited(sf);
     const rowMatches = xml.match(/<row(?:\s[^>]*)?>[\s\S]*?<\/row>/g) ?? [];
     const totalRows = rowMatches.length;
     let maxColCount = 0;
@@ -184,6 +219,7 @@ export async function runXlsxPeek(
         const rMatch = /r="([A-Z]+\d+)"/.exec(attrs);
         const tMatch = /t="([^"]+)"/.exec(attrs);
         const colIdx = rMatch ? colLettersToIndex(rMatch[1]) : cells.length;
+        if (colIdx < 0 || colIdx >= MAX_XLSX_COL_INDEX) continue;
         maxColCount = Math.max(maxColCount, colIdx + 1);
         let value = '';
         if (tMatch?.[1] === 's') {
@@ -194,7 +230,9 @@ export async function runXlsxPeek(
         } else {
           value = extractTagTexts(inner, 'v').trim();
         }
-        cells[colIdx] = value.slice(0, 25);
+        if (colIdx < maxCols) {
+          cells[colIdx] = value.slice(0, 25);
+        }
       }
       return cells;
     };
