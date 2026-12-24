@@ -542,7 +542,7 @@ if curl --version 2>/dev/null | grep -qiE 'libz|gzip'; then
   CURL_COMPRESSED=(--compressed)
 fi
 
-# Idempotent fast-skip if target tier is already installed
+# Idempotent fast-skip if target tier is already installed (and no expected tools are missing)
 if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ -f "${BIN_DIR}/.installed-mode" ]; then
   EXISTING_MODE="$(tr -d '[:space:]' < "${BIN_DIR}/.installed-mode")"
   EXISTING_RANK="$(mode_rank "$EXISTING_MODE")"
@@ -552,14 +552,43 @@ if [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ -f "${BIN_DIR}/.installed-mo
     SKILL_OK=0
   fi
   if [ "$EXISTING_RANK" -ge "$TARGET_RANK" ] && [ "$TARGET_RANK" -gt 0 ] && [ "$SKILL_OK" -eq 1 ] && [ -x "${BIN_DIR}/peek-data" ]; then
-    link_into_prefix_bin
-    echo "antigravity-cloud-tools (${EXISTING_MODE}) already installed at ${BIN_DIR} (use --force to reinstall)"
-    if [ -n "$LINK_BIN_DIR" ] && [ "$LINKED_COUNT" -gt 0 ]; then
-      echo "PATH_LINKS=${LINK_BIN_DIR} (${LINKED_COUNT} linked; ready in new sessions)"
-    elif ! is_on_orig_path "$BIN_DIR"; then
-      echo "PATH_HINT: export PATH=\"${BIN_DIR}:\$PATH\""
+    _SKIP_CSV=","
+    if [ -f "${BIN_DIR}/.installed-skipped" ]; then
+      while IFS= read -r _s; do
+        [ -n "$_s" ] && _SKIP_CSV="${_SKIP_CSV}${_s},"
+      done < "${BIN_DIR}/.installed-skipped"
     fi
-    exit 0
+    MISSING_TOOLS=()
+    export PATH="${BIN_DIR}:${PATH}"
+    _CHECK_SPECS=(
+      "minimal:uv"
+      "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
+      "core:sd" "core:yq" "core:jq" "core:xq" "core:just" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
+      "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:fastboot" "android-dev:aapt2" "android-dev:apksigner" "android-dev:sqlite3" "android-dev:ktlint" "android-dev:bundletool" "android-dev:apktool" "android-dev:jadx" "android-dev:uber-apk-signer"
+      "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dust" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:direnv" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip"
+    )
+    for _spec in "${_CHECK_SPECS[@]}"; do
+      _tier="${_spec%%:*}"
+      _cmd="${_spec##*:}"
+      [ "$(mode_rank "$_tier")" -le "$TARGET_RANK" ] || continue
+      case "$_SKIP_CSV" in
+        *",${_cmd},"*) continue ;;
+      esac
+      if ! command -v "$_cmd" >/dev/null 2>&1; then
+        MISSING_TOOLS+=("$_cmd")
+      fi
+    done
+    if [ "${#MISSING_TOOLS[@]}" -eq 0 ]; then
+      link_into_prefix_bin
+      echo "antigravity-cloud-tools (${EXISTING_MODE}) already installed at ${BIN_DIR} (use --force to reinstall)"
+      if [ -n "$LINK_BIN_DIR" ] && [ "$LINKED_COUNT" -gt 0 ]; then
+        echo "PATH_LINKS=${LINK_BIN_DIR} (${LINKED_COUNT} linked; ready in new sessions)"
+      elif ! is_on_orig_path "$BIN_DIR"; then
+        echo "PATH_HINT: export PATH=\"${BIN_DIR}:\$PATH\""
+      fi
+      exit 0
+    fi
+    echo "INFO: missing ${#MISSING_TOOLS[@]} tool(s) for ${MODE}; installing only missing ones: ${MISSING_TOOLS[*]}"
   fi
 fi
 
@@ -1940,9 +1969,14 @@ fi
 # On Android, symlink installed commands into writable $PREFIX/bin (already on default non-login PATH)
 link_into_prefix_bin
 
-# Record installed mode for idempotent fast-skip (only when not using --only and Python helpers installed)
+# Record installed mode and skipped tools for idempotent fast-skip (only when not using --only and Python helpers installed)
 if [ "$ONLY_SET" -eq 0 ] && [ "$CUSTOM_INSTALLED" -eq 1 ]; then
   printf '%s\n' "$MODE" > "${BIN_DIR}/.installed-mode"
+  if [ -s "${TMP_DIR}/skipped_tools" ]; then
+    sort -u "${TMP_DIR}/skipped_tools" > "${BIN_DIR}/.installed-skipped"
+  else
+    rm -f "${BIN_DIR}/.installed-skipped"
+  fi
 fi
 
 ELAPSED=$((SECONDS - START_SEC))
