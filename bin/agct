@@ -1,0 +1,869 @@
+#!/usr/bin/env python3
+"""agct — All-in-one companion CLI for antigravity-cloud-tools.
+
+Zero external dependencies (Python 3.9+ stdlib only). Never touches /tmp and
+never invokes `bash install.sh`.
+
+Subcommands:
+  agct setup [tier]    Install/update bundle + configure PATH rc + GitHub auth
+  agct install [tier]  Download, SHA256-verify, and atomically extract bundle
+  agct update [tier]   Fast SHA256-checked update (instant no-op when current)
+  agct auth            Ensure GitHub repo auth (token or browser OAuth) + git helper
+  agct doctor          Inspect installation, PATH, /tmp noexec, and GitHub auth
+  agct finalize        Move legacy .bundle-meta assets into ~/.local/lib/ai-kit
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_BUNDLE_BASE = (
+    os.environ.get("AGCT_BUNDLE_BASE")
+    or "https://github.com/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest"
+)
+DEFAULT_BIN_DIR = Path(os.environ.get("BIN_DIR") or Path.home() / ".local" / "bin")
+DEFAULT_LIB_DIR = Path(os.environ.get("LIB_DIR") or Path.home() / ".local" / "lib" / "ai-kit")
+DEFAULT_SKILL_DIR = Path(
+    os.environ.get("SKILL_DIR") or Path.home() / ".agents" / "skills" / "cloud-token-tools"
+)
+DEFAULT_CACHE_DIR = Path(os.environ.get("AGCT_CACHE_DIR") or Path.home() / ".cache" / "agct")
+GH_HOST = "github.com"
+VALID_TIERS = ("minimal", "slim", "core", "android-dev", "full")
+PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"'
+USER_AGENT = os.environ.get("CURL_USER_AGENT") or "agct/1.0"
+
+
+def _normalize_tier(raw: str) -> str:
+    t = raw.strip().lower()
+    if t == "ai-studio":
+        return "slim"
+    if t not in VALID_TIERS:
+        raise ValueError(f"Unsupported tier '{raw}'. Choose from: {', '.join(VALID_TIERS)}")
+    return t
+
+
+def _validate_base_url(url: str) -> str:
+    clean = url.rstrip("/")
+    if clean.startswith("https://"):
+        return clean
+    if clean.startswith("http://127.0.0.1:") or clean.startswith("http://localhost:"):
+        return clean
+    raise ValueError(f"Refusing non-HTTPS bundle base URL: {url}")
+
+
+def _env_without_gh_tokens() -> dict[str, str]:
+    env = os.environ.copy()
+    env.pop("GITHUB_TOKEN", None)
+    env.pop("GH_TOKEN", None)
+    return env
+
+
+def _which_gh(bin_dir: Path = DEFAULT_BIN_DIR) -> str | None:
+    candidate = bin_dir / "gh"
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    return shutil.which("gh")
+
+
+def _http_fetch_bytes(url: str, timeout: int = 20) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _http_download_with_sha256(url: str, dest: Path, timeout: int = 120) -> str:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    hasher = hashlib.sha256()
+    tmp_dest = dest.with_name(f".{dest.name}.part-{os.getpid()}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp, tmp_dest.open("wb") as out:
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+                out.write(chunk)
+        os.replace(tmp_dest, dest)
+    except Exception:
+        tmp_dest.unlink(missing_ok=True)
+        raise
+    return hasher.hexdigest()
+
+
+def _parse_sha256sums(text: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for line in text.splitlines():
+        parts = line.strip().split()
+        if len(parts) < 2:
+            continue
+        digest = parts[0].lower()
+        name = parts[1].lstrip("*")
+        if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
+            result[name] = digest
+    return result
+
+
+def _safe_extract_tar_gz(archive: Path, dest_dir: Path) -> None:
+    """Safely extract tar.gz rejecting path traversal, special files, and escaping links."""
+    dest_resolved = dest_dir.resolve()
+    with tarfile.open(archive, "r:gz") as tf:
+        members = tf.getmembers()
+        for m in members:
+            if m.isdev() or m.isfifo():
+                raise ValueError(f"Refusing special file in archive: {m.name}")
+            if m.name.startswith("/") or m.name.startswith("\\"):
+                raise ValueError(f"Refusing absolute path in archive: {m.name}")
+            rel = Path(m.name)
+            if ".." in rel.parts:
+                raise ValueError(f"Refusing parent traversal in archive: {m.name}")
+            target = (dest_resolved / rel).resolve()
+            if target != dest_resolved and dest_resolved not in target.parents:
+                raise ValueError(f"Archive path escapes destination: {m.name}")
+            if m.issym() or m.islnk():
+                link_path = Path(m.linkname)
+                if link_path.is_absolute():
+                    raise ValueError(f"Refusing absolute symlink in archive: {m.name} -> {m.linkname}")
+                resolved_link = (target.parent / link_path).resolve()
+                if resolved_link != dest_resolved and dest_resolved not in resolved_link.parents:
+                    raise ValueError(f"Symlink escapes destination: {m.name} -> {m.linkname}")
+        for m in members:
+            if sys.version_info >= (3, 12):
+                tf.extract(m, path=dest_resolved, filter="data")
+            else:
+                tf.extract(m, path=dest_resolved)
+
+
+def _write_portable_ai_kit_wrappers(bin_dir: Path) -> None:
+    for cmd, mod in (("peek-data", "peek_data"), ("diff-struct", "diff_struct"), ("fold-log", "fold_log")):
+        wrapper = bin_dir / cmd
+        if wrapper.is_file():
+            try:
+                if "os.path.dirname(os.path.realpath(__file__))" in wrapper.read_text(encoding="utf-8", errors="ignore"):
+                    continue
+            except OSError:
+                pass
+        content = (
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "_here = os.path.dirname(os.path.realpath(__file__))\n"
+            'for _cand in (os.path.join(_here, "..", "lib", "ai-kit"), '
+            'os.path.expanduser("~/.local/lib/ai-kit"), '
+            'os.path.join(_here, ".bundle-meta")):\n'
+            "    if os.path.isdir(_cand):\n"
+            "        sys.path.insert(0, os.path.normpath(_cand))\n"
+            "        break\n"
+            f"from ai_kit.{mod} import main\n"
+            "raise SystemExit(main())\n"
+        )
+        wrapper.write_text(content, encoding="utf-8")
+        wrapper.chmod(0o755)
+
+
+def _ensure_executables(directory: Path) -> None:
+    if not directory.is_dir():
+        return
+    for entry in directory.iterdir():
+        if entry.name.startswith(".") or entry.is_symlink() or not entry.is_file():
+            continue
+        mode = entry.stat().st_mode
+        if not (mode & stat.S_IXUSR):
+            entry.chmod(mode | 0o755)
+
+
+def _ensure_shell_rc(bin_dir: Path, home_dir: Path) -> bool:
+    """Idempotently add ~/.local/bin to ~/.bashrc and ~/.profile."""
+    line = PATH_LINE if bin_dir == home_dir / ".local" / "bin" else f'export PATH="{bin_dir}:$PATH"'
+    updated = False
+    for rc_name in (".profile", ".bashrc"):
+        rc_path = home_dir / rc_name
+        existing = rc_path.read_text(encoding="utf-8", errors="ignore") if rc_path.is_file() else ""
+        if str(bin_dir) in existing or "$HOME/.local/bin" in existing:
+            continue
+        prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+        with rc_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{prefix}# Added by agct (antigravity-cloud-tools)\n{line}\n")
+        updated = True
+    return updated
+
+
+def _copy_tree_replace(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.move(str(src), str(dst))
+
+
+def _install_bundle(
+    *,
+    tier: str,
+    bin_dir: Path,
+    lib_dir: Path,
+    skill_dir: Path,
+    cache_dir: Path,
+    bundle_base: str,
+    verify: bool,
+    with_skill: bool,
+    keep_cache: bool,
+    force: bool,
+    update_rc: bool,
+) -> int:
+    start = time.monotonic()
+    tier = _normalize_tier(tier)
+    base_url = _validate_base_url(bundle_base)
+    home_dir = Path.home()
+
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    home_name = f"{tier}-home-linux-x86_64.tar.gz"
+    legacy_name = f"{tier}-linux-x86_64.tar.gz"
+
+    sums: dict[str, str] = {}
+    if verify:
+        try:
+            sums_bytes = _http_fetch_bytes(f"{base_url}/SHA256SUMS.txt")
+            sums = _parse_sha256sums(sums_bytes.decode("utf-8", errors="replace"))
+        except Exception as exc:
+            print(f"ERROR: Failed to fetch SHA256SUMS.txt ({exc}).", file=sys.stderr)
+            return 1
+
+    if home_name in sums:
+        selected_name = home_name
+        is_home_layout = True
+    elif legacy_name in sums:
+        selected_name = legacy_name
+        is_home_layout = False
+    elif not verify:
+        # Unverified mode: try home bundle first, fall back to legacy on 404
+        selected_name = home_name
+        is_home_layout = True
+    else:
+        print(
+            f"ERROR: Neither {home_name} nor {legacy_name} found in SHA256SUMS.txt (fail-closed).",
+            file=sys.stderr,
+        )
+        return 1
+
+    expected_sha = sums.get(selected_name, "")
+    sha_marker = bin_dir / ".installed-sha256"
+    mode_marker = bin_dir / ".installed-mode"
+
+    if (
+        not force
+        and expected_sha
+        and sha_marker.is_file()
+        and mode_marker.is_file()
+        and sha_marker.read_text(encoding="utf-8", errors="ignore").strip() == expected_sha
+        and mode_marker.read_text(encoding="utf-8", errors="ignore").strip() == tier
+        and (bin_dir / "agct").is_file()
+    ):
+        if update_rc:
+            _ensure_shell_rc(bin_dir, home_dir)
+        elapsed = time.monotonic() - start
+        print(f"antigravity-cloud-tools ({tier}) already up-to-date ({elapsed:.1f}s, sha256={expected_sha[:12]})")
+        return 0
+
+    archive_path = cache_dir / selected_name
+    actual_sha = ""
+
+    # Reuse verified local cache if digest matches
+    if archive_path.is_file() and expected_sha:
+        h = hashlib.sha256()
+        with archive_path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(256 * 1024), b""):
+                h.update(chunk)
+        if h.hexdigest() == expected_sha:
+            actual_sha = expected_sha
+
+    if not actual_sha:
+        try:
+            actual_sha = _http_download_with_sha256(f"{base_url}/{selected_name}", archive_path)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 and is_home_layout and not verify:
+                selected_name = legacy_name
+                is_home_layout = False
+                archive_path = cache_dir / selected_name
+                actual_sha = _http_download_with_sha256(f"{base_url}/{selected_name}", archive_path)
+            else:
+                print(f"ERROR: Download failed ({exc}).", file=sys.stderr)
+                return 1
+        except Exception as exc:
+            print(f"ERROR: Download failed ({exc}).", file=sys.stderr)
+            return 1
+
+    if verify:
+        if not expected_sha or actual_sha != expected_sha:
+            archive_path.unlink(missing_ok=True)
+            print(
+                f"ERROR: SHA256 mismatch for {selected_name} "
+                f"(expected {expected_sha[:12] or 'missing'}, got {actual_sha[:12]}).",
+                file=sys.stderr,
+            )
+            return 1
+
+    # Stage extraction on same filesystem as BIN_DIR (never /tmp)
+    stage_parent = bin_dir.parent
+    stage_parent.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix=".agct-stage-", dir=str(stage_parent)))
+    try:
+        _safe_extract_tar_gz(archive_path, stage_dir)
+
+        if is_home_layout and (stage_dir / ".local" / "bin").is_dir():
+            src_bin = stage_dir / ".local" / "bin"
+            src_ai_kit = stage_dir / ".local" / "lib" / "ai-kit" / "ai_kit"
+            src_skill = stage_dir / ".agents" / "skills" / "cloud-token-tools" / "SKILL.md"
+        else:
+            src_bin = stage_dir
+            meta_dir = stage_dir / ".bundle-meta"
+            src_ai_kit = meta_dir / "ai_kit"
+            src_skill = meta_dir / "SKILL.md"
+
+        if src_ai_kit.is_dir():
+            _copy_tree_replace(src_ai_kit, lib_dir / "ai_kit")
+
+        if with_skill and src_skill.is_file():
+            skill_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src_skill), str(skill_dir / "SKILL.md"))
+
+        if (src_bin / ".bundle-meta").exists():
+            shutil.rmtree(src_bin / ".bundle-meta", ignore_errors=True)
+
+        if (lib_dir / "ai_kit").is_dir():
+            _write_portable_ai_kit_wrappers(src_bin)
+
+        _ensure_executables(src_bin)
+
+        moved_count = 0
+        for entry in src_bin.iterdir():
+            if entry.name.startswith("."):
+                continue
+            dst = bin_dir / entry.name
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            elif dst.exists() or dst.is_symlink():
+                dst.unlink()
+            shutil.move(str(entry), str(dst))
+            moved_count += 1
+
+        # Ensure self (agct) is installed in BIN_DIR even when extracting a legacy bundle
+        self_path = Path(__file__).resolve()
+        dst_agct = bin_dir / "agct"
+        if not dst_agct.is_file() and self_path.is_file():
+            shutil.copy2(str(self_path), str(dst_agct))
+            dst_agct.chmod(0o755)
+
+        mode_marker.write_text(f"{tier}\n", encoding="utf-8")
+        sha_marker.write_text(f"{actual_sha}\n", encoding="utf-8")
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        if not keep_cache:
+            archive_path.unlink(missing_ok=True)
+
+    rc_updated = _ensure_shell_rc(bin_dir, home_dir) if update_rc else False
+    elapsed = time.monotonic() - start
+    layout_tag = "home" if is_home_layout else "legacy"
+    print(
+        f"antigravity-cloud-tools ({tier}, {layout_tag}) installed in {elapsed:.1f}s "
+        f"({moved_count} tools, sha256={actual_sha[:12]})"
+    )
+    if rc_updated:
+        print(f"SHELL_RC=updated ({bin_dir})")
+    path_entries = [os.path.normpath(p) for p in os.environ.get("PATH", "").split(":") if p]
+    if os.path.normpath(str(bin_dir)) not in path_entries:
+        print(f'PATH_HINT=export PATH="{bin_dir}:$PATH"')
+    return 0
+
+
+def _parse_gh_status_has_repo(output: str) -> tuple[bool, bool | None]:
+    """Return (logged_in, has_repo_scope_or_none_if_no_scopes_line) for active github.com account."""
+    in_host = False
+    has_active_marker = "Active account:" in output
+    block_logged_in = False
+    block_active = False
+    block_has_repo = False
+    block_has_scopes_line = False
+
+    def finalize_block() -> tuple[bool, bool, bool]:
+        if not block_logged_in:
+            return (False, False, False)
+        if has_active_marker and not block_active:
+            return (False, False, False)
+        return (True, block_has_repo, block_has_scopes_line)
+
+    matched_logged_in = False
+    matched_has_repo = False
+    matched_saw_scopes = False
+
+    for raw in output.splitlines():
+        line = raw.rstrip("\r\n")
+        if line and not line[0].isspace():
+            if in_host:
+                ok, repo_ok, saw_scopes = finalize_block()
+                if ok:
+                    matched_logged_in = True
+                    matched_has_repo = repo_ok
+                    matched_saw_scopes = saw_scopes
+            in_host = line.strip() == GH_HOST
+            block_logged_in = False
+            block_active = False
+            block_has_repo = False
+            block_has_scopes_line = False
+            continue
+
+        if not in_host:
+            continue
+
+        if "Logged in to " in line and GH_HOST in line:
+            if block_logged_in:
+                ok, repo_ok, saw_scopes = finalize_block()
+                if ok:
+                    matched_logged_in = True
+                    matched_has_repo = repo_ok
+                    matched_saw_scopes = saw_scopes
+            block_logged_in = True
+            block_active = not has_active_marker
+            block_has_repo = False
+            block_has_scopes_line = False
+            continue
+
+        if "Active account:" in line:
+            block_active = "true" in line.lower()
+            continue
+
+        if "Token scopes:" in line:
+            block_has_scopes_line = True
+            after = line.split("Token scopes:", 1)[1]
+            tokens = [t.strip().strip("'\"") for t in after.split(",")]
+            if "repo" in tokens:
+                block_has_repo = True
+
+    if in_host:
+        ok, repo_ok, saw_scopes = finalize_block()
+        if ok:
+            matched_logged_in = True
+            matched_has_repo = repo_ok
+            matched_saw_scopes = saw_scopes
+
+    if not matched_logged_in:
+        return (False, False)
+    if matched_has_repo:
+        return (True, True)
+    return (True, False) if matched_saw_scopes else (True, None)
+
+
+def check_gh_auth(gh_bin: str, *, strip_env_tokens: bool = False) -> str:
+    """Return one of: 'ok', 'missing_scope', 'not_logged_in'."""
+    env = _env_without_gh_tokens() if strip_env_tokens else os.environ.copy()
+    proc = subprocess.run(
+        [gh_bin, "auth", "status", "--hostname", GH_HOST, "--active"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
+        check=False,
+    )
+    out = proc.stdout or ""
+    if proc.returncode != 0 and "unknown flag" in out.lower():
+        proc = subprocess.run(
+            [gh_bin, "auth", "status", "--hostname", GH_HOST],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+            check=False,
+        )
+        out = proc.stdout or ""
+
+    if proc.returncode != 0:
+        return "not_logged_in"
+
+    logged_in, has_repo = _parse_gh_status_has_repo(out)
+    if not logged_in:
+        return "not_logged_in"
+    if has_repo is True:
+        return "ok"
+    if has_repo is None:
+        api_res = subprocess.run(
+            [gh_bin, "api", "--hostname", GH_HOST, "user"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            check=False,
+        )
+        return "ok" if api_res.returncode == 0 else "missing_scope"
+    return "missing_scope"
+
+
+def check_git_cred_helper() -> bool:
+    """Check effective git credential helper for https://github.com."""
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return False
+    proc = subprocess.run(
+        [git_bin, "config", "--get-all", "credential.https://github.com.helper"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return False
+    active: list[str] = []
+    for line in proc.stdout.splitlines():
+        val = line.strip()
+        if not val:
+            active.clear()
+        else:
+            active.append(val)
+    return any("gh auth git-credential" in h for h in active)
+
+
+def is_path_noexec(target: Path) -> bool:
+    mounts = Path("/proc/mounts")
+    if not mounts.is_file():
+        return False
+    try:
+        resolved = str(target.resolve())
+        best_mp = ""
+        best_opts = ""
+        for line in mounts.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            mp, opts = parts[1], parts[3]
+            if mp == "/" or resolved == mp or resolved.startswith(mp.rstrip("/") + "/"):
+                if len(mp) > len(best_mp):
+                    best_mp = mp
+                    best_opts = opts
+        return "noexec" in best_opts.split(",")
+    except OSError:
+        return False
+
+
+def _run_auth(
+    *,
+    bin_dir: Path,
+    check_only: bool = False,
+    token_file: str | None = None,
+    logout: bool = False,
+) -> int:
+    gh_bin = _which_gh(bin_dir)
+    if not gh_bin:
+        print("ERROR: gh CLI not found in PATH or ~/.local/bin.", file=sys.stderr)
+        return 1
+
+    clean_env = _env_without_gh_tokens()
+
+    if logout:
+        res = subprocess.run(
+            [gh_bin, "auth", "logout", "--hostname", GH_HOST],
+            env=clean_env,
+            check=False,
+        )
+        return res.returncode
+
+    # Optional non-interactive Fine-grained PAT / short-lived token login via stdin (never argv)
+    supplied_token = ""
+    if token_file:
+        tf_path = Path(token_file).expanduser()
+        if not tf_path.is_file():
+            print(f"ERROR: Token file not found: {tf_path}", file=sys.stderr)
+            return 1
+        supplied_token = tf_path.read_text(encoding="utf-8").strip()
+    elif os.environ.get("AGCT_GH_TOKEN"):
+        supplied_token = os.environ["AGCT_GH_TOKEN"].strip()
+
+    if supplied_token and not check_only:
+        login_res = subprocess.run(
+            [gh_bin, "auth", "login", "--hostname", GH_HOST, "--git-protocol", "https", "--with-token"],
+            input=f"{supplied_token}\n",
+            text=True,
+            env=clean_env,
+            check=False,
+        )
+        if login_res.returncode != 0:
+            print(f"ERROR: Token login failed (exit {login_res.returncode}).", file=sys.stderr)
+            return login_res.returncode
+        setup_res = subprocess.run(
+            [gh_bin, "auth", "setup-git", "--hostname", GH_HOST],
+            env=clean_env,
+            check=False,
+        )
+        final_status = check_gh_auth(gh_bin, strip_env_tokens=True)
+        final_cred = check_git_cred_helper()
+        print(f"GITHUB_AUTH={final_status}")
+        print(f"GITHUB_GIT_CRED={'ok' if final_cred else 'missing'}")
+        return 0 if (setup_res.returncode == 0 and final_status == "ok" and final_cred) else 1
+
+    env_token_present = bool(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
+    status = check_gh_auth(gh_bin, strip_env_tokens=False)
+    stored_status = check_gh_auth(gh_bin, strip_env_tokens=True) if env_token_present else status
+    cred_ok = check_git_cred_helper()
+
+    if check_only:
+        print(f"GITHUB_AUTH={status}")
+        if env_token_present and stored_status != status:
+            print(f"GITHUB_AUTH_STORED={stored_status}")
+        print(f"GITHUB_GIT_CRED={'ok' if cred_ok else 'missing'}")
+        return 0 if (status == "ok" and cred_ok) else 1
+
+    if status == "ok":
+        if not cred_ok:
+            subprocess.run(
+                [gh_bin, "auth", "setup-git", "--hostname", GH_HOST],
+                env=clean_env if env_token_present else None,
+                check=False,
+            )
+            cred_ok = check_git_cred_helper()
+        print("GITHUB_AUTH=ok")
+        print(f"GITHUB_GIT_CRED={'ok' if cred_ok else 'missing'}")
+        return 0 if cred_ok else 1
+
+    if env_token_present and stored_status == "ok":
+        print(
+            "INFO: GITHUB_TOKEN/GH_TOKEN is shadowing a valid stored GitHub login; "
+            "configuring git credential helper without re-login.",
+            file=sys.stderr,
+        )
+        subprocess.run(
+            [gh_bin, "auth", "setup-git", "--hostname", GH_HOST],
+            env=clean_env,
+            check=False,
+        )
+        cred_ok = check_git_cred_helper()
+        print("GITHUB_AUTH=ok (stored)")
+        print(f"GITHUB_GIT_CRED={'ok' if cred_ok else 'missing'}")
+        return 0 if cred_ok else 1
+
+    if stored_status == "missing_scope":
+        auth_cmd = [gh_bin, "auth", "refresh", "--hostname", GH_HOST, "--scopes", "repo"]
+    else:
+        auth_cmd = [
+            gh_bin,
+            "auth",
+            "login",
+            "--hostname",
+            GH_HOST,
+            "--git-protocol",
+            "https",
+            "--scopes",
+            "repo",
+            "--web",
+        ]
+
+    res = subprocess.run(auth_cmd, env=clean_env, check=False)
+    if res.returncode != 0:
+        print(f"ERROR: GitHub browser authentication failed (exit {res.returncode}).", file=sys.stderr)
+        return res.returncode
+
+    setup_res = subprocess.run(
+        [gh_bin, "auth", "setup-git", "--hostname", GH_HOST],
+        env=clean_env,
+        check=False,
+    )
+    final_status = check_gh_auth(gh_bin, strip_env_tokens=True)
+    final_cred = check_git_cred_helper()
+    print(f"GITHUB_AUTH={final_status}")
+    print(f"GITHUB_GIT_CRED={'ok' if final_cred else 'missing'}")
+    if env_token_present:
+        print(
+            "INFO: Unset GITHUB_TOKEN/GH_TOKEN in this shell if it overrides stored credentials.",
+            file=sys.stderr,
+        )
+    return 0 if (setup_res.returncode == 0 and final_status == "ok" and final_cred) else 1
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    return _install_bundle(
+        tier=args.tier,
+        bin_dir=Path(args.bin_dir).expanduser(),
+        lib_dir=Path(args.lib_dir).expanduser(),
+        skill_dir=Path(args.skill_dir).expanduser(),
+        cache_dir=Path(args.cache_dir).expanduser(),
+        bundle_base=args.bundle_base,
+        verify=not args.no_verify,
+        with_skill=args.with_skill,
+        keep_cache=args.cache,
+        force=args.force,
+        update_rc=not args.no_rc,
+    )
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    bin_dir = Path(args.bin_dir).expanduser()
+    rc = _install_bundle(
+        tier=args.tier,
+        bin_dir=bin_dir,
+        lib_dir=Path(args.lib_dir).expanduser(),
+        skill_dir=Path(args.skill_dir).expanduser(),
+        cache_dir=Path(args.cache_dir).expanduser(),
+        bundle_base=args.bundle_base,
+        verify=not args.no_verify,
+        with_skill=args.with_skill,
+        keep_cache=args.cache,
+        force=args.force,
+        update_rc=not args.no_rc,
+    )
+    if rc != 0:
+        return rc
+    if args.no_auth:
+        return 0
+    return _run_auth(bin_dir=bin_dir, token_file=args.token_file)
+
+
+def cmd_auth(args: argparse.Namespace) -> int:
+    return _run_auth(
+        bin_dir=Path(args.bin_dir).expanduser(),
+        check_only=args.check,
+        token_file=args.token_file,
+        logout=args.logout,
+    )
+
+
+def cmd_finalize(args: argparse.Namespace) -> int:
+    bin_dir = Path(args.bin_dir).expanduser()
+    lib_dir = Path(args.lib_dir).expanduser()
+    skill_dir = Path(args.skill_dir).expanduser()
+    meta_dir = bin_dir / ".bundle-meta"
+
+    moved_ai_kit = False
+    moved_skill = False
+    if meta_dir.is_dir():
+        src_ai_kit = meta_dir / "ai_kit"
+        if src_ai_kit.is_dir():
+            _copy_tree_replace(src_ai_kit, lib_dir / "ai_kit")
+            moved_ai_kit = True
+
+        src_skill = meta_dir / "SKILL.md"
+        if args.with_skill and src_skill.is_file():
+            skill_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src_skill), str(skill_dir / "SKILL.md"))
+            moved_skill = True
+
+        shutil.rmtree(meta_dir, ignore_errors=True)
+
+    print(
+        f"FINALIZE_OK bin={bin_dir} ai_kit={'moved' if moved_ai_kit else 'ok'} "
+        f"skill={'installed' if moved_skill else 'skipped'}"
+    )
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    bin_dir = Path(args.bin_dir).expanduser()
+    lib_dir = Path(args.lib_dir).expanduser()
+
+    tools: list[str] = []
+    if bin_dir.is_dir():
+        for entry in sorted(bin_dir.iterdir()):
+            if entry.name.startswith("."):
+                continue
+            if entry.is_file() and os.access(entry, os.X_OK):
+                tools.append(entry.name)
+
+    path_entries = [os.path.normpath(p) for p in os.environ.get("PATH", "").split(":") if p]
+    on_path = os.path.normpath(str(bin_dir)) in path_entries
+    ai_kit_ok = (lib_dir / "ai_kit").is_dir() or (bin_dir / ".bundle-meta" / "ai_kit").is_dir()
+    gh_bin = _which_gh(bin_dir)
+    gh_status = check_gh_auth(gh_bin, strip_env_tokens=False) if gh_bin else "missing_gh"
+    cred_ok = check_git_cred_helper()
+    mode_file = bin_dir / ".installed-mode"
+    sha_file = bin_dir / ".installed-sha256"
+    installed_mode = mode_file.read_text(encoding="utf-8", errors="ignore").strip() if mode_file.is_file() else "unknown"
+    installed_sha = sha_file.read_text(encoding="utf-8", errors="ignore").strip()[:12] if sha_file.is_file() else "unknown"
+
+    info = {
+        "BIN_DIR": str(bin_dir),
+        "INSTALLED_MODE": installed_mode,
+        "INSTALLED_SHA256": installed_sha,
+        "TOOLS_COUNT": len(tools),
+        "ON_PATH": "yes" if on_path else "no",
+        "AI_KIT": "ok" if ai_kit_ok else "missing",
+        "TMP_NOEXEC": "yes" if is_path_noexec(Path("/tmp")) else "no",
+        "BIN_NOEXEC": "yes" if is_path_noexec(bin_dir) else "no",
+        "GITHUB_AUTH": gh_status,
+        "GITHUB_GIT_CRED": "ok" if cred_ok else "missing",
+    }
+
+    if args.json:
+        print(json.dumps(info, indent=2))
+        return 0
+
+    for k, v in info.items():
+        print(f"{k}={v}")
+    if not on_path:
+        print(f'PATH_HINT=export PATH="{bin_dir}:$PATH"')
+    return 0
+
+
+def _add_install_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("tier", nargs="?", default="full", help="Bundle tier: minimal, slim, core, android-dev, full")
+    parser.add_argument("--bin-dir", default=str(DEFAULT_BIN_DIR))
+    parser.add_argument("--lib-dir", default=str(DEFAULT_LIB_DIR))
+    parser.add_argument("--skill-dir", default=str(DEFAULT_SKILL_DIR))
+    parser.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
+    parser.add_argument("--bundle-base", default=DEFAULT_BUNDLE_BASE)
+    parser.add_argument("--no-verify", action="store_true", help="Skip SHA256SUMS verification")
+    parser.add_argument("--with-skill", action="store_true", help="Install agent SKILL.md")
+    parser.add_argument("--cache", action="store_true", help="Keep downloaded archive in cache")
+    parser.add_argument("--force", action="store_true", help="Reinstall even if SHA256 matches")
+    parser.add_argument("--no-rc", action="store_true", help="Do not update ~/.profile or ~/.bashrc")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="agct",
+        description="Antigravity Cloud Tools all-in-one CLI (setup, install, update, auth, doctor).",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_setup = sub.add_parser("setup", help="Install/update tools + shell PATH + GitHub auth in one step")
+    _add_install_flags(p_setup)
+    p_setup.add_argument("--no-auth", action="store_true", help="Skip GitHub authentication")
+    p_setup.add_argument("--token-file", default=None, help="Read GitHub fine-grained PAT from file")
+    p_setup.set_defaults(func=cmd_setup)
+
+    p_inst = sub.add_parser("install", aliases=["update"], help="Install or fast-update prebuilt bundle (SHA256 verified)")
+    _add_install_flags(p_inst)
+    p_inst.set_defaults(func=cmd_install)
+
+    p_auth = sub.add_parser("auth", aliases=["gh-auth"], help="Ensure GitHub repo auth + git credential helper")
+    p_auth.add_argument("--bin-dir", default=str(DEFAULT_BIN_DIR))
+    p_auth.add_argument("--check", action="store_true", help="Read-only check without prompting")
+    p_auth.add_argument("--token-file", default=None, help="Read GitHub fine-grained PAT from file")
+    p_auth.add_argument("--logout", action="store_true", help="Log out stored GitHub credentials")
+    p_auth.set_defaults(func=cmd_auth)
+
+    p_doc = sub.add_parser("doctor", aliases=["check"], help="Inspect installation, PATH, noexec, and GitHub auth")
+    p_doc.add_argument("--bin-dir", default=str(DEFAULT_BIN_DIR))
+    p_doc.add_argument("--lib-dir", default=str(DEFAULT_LIB_DIR))
+    p_doc.add_argument("--json", action="store_true", help="Output JSON")
+    p_doc.set_defaults(func=cmd_doctor)
+
+    p_fin = sub.add_parser("finalize", help="Move legacy .bundle-meta assets into ~/.local/lib/ai-kit")
+    p_fin.add_argument("--bin-dir", default=str(DEFAULT_BIN_DIR))
+    p_fin.add_argument("--lib-dir", default=str(DEFAULT_LIB_DIR))
+    p_fin.add_argument("--skill-dir", default=str(DEFAULT_SKILL_DIR))
+    p_fin.add_argument("--with-skill", action="store_true")
+    p_fin.set_defaults(func=cmd_finalize)
+
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -195,8 +195,7 @@ test('x86_64 prebuilt bundle: 1-pass streaming download + SHA256 verify + atomic
     assert.equal(entries.some((e) => e.startsWith('.staging.')), false);
     assert.equal(entries.includes('.bundle-meta'), false);
 
-    // Idempotent fast-skip: zero new HTTP requests
-    const reqCountBefore = srv.logs.length;
+    // Default re-run (UPDATE_EXISTING=1): checks upstream tags without reinstalling up-to-date tools
     const res2 = await runInstall(['--minimal', '--with-skill'], {
       HOME: tmpHome,
       BIN_DIR: binDir,
@@ -206,8 +205,21 @@ test('x86_64 prebuilt bundle: 1-pass streaming download + SHA256 verify + atomic
       GITHUB_API_BASE: srv.baseUrl,
     });
     assert.equal(res2.exitCode, 0);
-    assert.match(res2.stdout, /already installed/);
-    assert.equal(srv.logs.length, reqCountBefore);
+    assert.match(res2.stdout, /synced in .* \(\+0 added, \^0 updated, 2 up-to-date\)/);
+
+    // Explicit --no-update fast-skip: zero new HTTP requests, prints already installed
+    const reqCountBeforeSkip = srv.logs.length;
+    const res3 = await runInstall(['--minimal', '--with-skill', '--no-update'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      SKILL_DIR: skillDir,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res3.exitCode, 0);
+    assert.match(res3.stdout, /already installed/);
+    assert.equal(srv.logs.length, reqCountBeforeSkip);
 
     // --check reports OK
     const checkRes = await runInstall(['--check'], {
@@ -2175,7 +2187,10 @@ test('installCommands emits newline-free 1-line safe steps, separates --no-gh-lo
   }
   assert.doesNotMatch(steps[0].command, /\/tmp\//);
   assert.match(steps[2].command, /--no-gh-login/);
-  assert.match(steps[3].command, /^gh auth login --hostname github\.com --git-protocol https --scopes repo --web && gh auth setup-git$/);
+  assert.match(
+    steps[3].command,
+    /^env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github\.com --git-protocol https --scopes repo --web && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github\.com$/,
+  );
 
   const oneliner = buildOneLinerCommand({
     platform: 'linux',
@@ -2197,7 +2212,792 @@ test('installCommands emits newline-free 1-line safe steps, separates --no-gh-lo
   });
   assert.equal(/[\r\n]/.test(oneliner), false);
   assert.match(oneliner, /\/v0\.2\.0\/install\.sh \| bash -s -- --full --ref v0\.2\.0$/);
+
+  const sanitizedOnly = buildOneLinerCommand({
+    platform: 'linux',
+    mode: 'only',
+    selectedTools: ['fzf', 'jq; rm -rf /', 'ouch'],
+    ref: '',
+    withSkill: false,
+    fast: false,
+    verify: false,
+    noBundle: false,
+    noGhLogin: false,
+    noPkg: false,
+    noLink: false,
+    force: false,
+    noRc: false,
+    jobs: 'auto',
+    useCache: false,
+    downloadTarget: 'cwd',
+  });
+  assert.match(sanitizedOnly, /--only fzf,ouch$/);
+  assert.doesNotMatch(sanitizedOnly, /rm -rf/);
 });
+
+test('installCommands buildBundleDirectSteps emits 5 newline-free script-free steps with SHA256 verification and tier mapping', async () => {
+  const { buildBundleDirectSteps } = await import('./installCommands.ts');
+  const baseOpts = {
+    platform: 'linux' as const,
+    mode: 'full' as const,
+    selectedTools: [],
+    ref: 'main; touch /tmp/x',
+    withSkill: false,
+    fast: false,
+    verify: false,
+    noBundle: false,
+    noGhLogin: false,
+    noPkg: false,
+    noLink: false,
+    force: false,
+    noRc: false,
+    jobs: 'auto' as const,
+    useCache: false,
+    downloadTarget: 'cache' as const,
+  };
+
+  const fullSteps = buildBundleDirectSteps(baseOpts);
+  assert.equal(fullSteps.length, 5);
+  assert.deepEqual(
+    fullSteps.map((s) => s.id),
+    ['download', 'verify', 'extract', 'path', 'gh-auth'],
+  );
+  for (const s of fullSteps) {
+    assert.equal(/[\r\n]/.test(s.command), false, `Step ${s.id} must be single-line`);
+    assert.doesNotMatch(s.command, /touch \/tmp\/x/);
+    assert.doesNotMatch(s.command, /install\.sh/);
+  }
+  assert.match(fullSteps[0].command, /full-linux-x86_64\.tar\.gz/);
+  assert.match(fullSteps[0].command, /SHA256SUMS\.txt/);
+  assert.match(fullSteps[1].command, /awk -v f="full-linux-x86_64\.tar\.gz".*sha256sum -c -/);
+  assert.match(fullSteps[2].command, /\.bundle-meta\/ai_kit/);
+  assert.match(fullSteps[2].command, /\$HOME\/\.local\/lib\/ai-kit\/ai_kit/);
+  assert.match(fullSteps[2].command, /rm -rf "\$HOME\/\.local\/bin\/\.bundle-meta"/);
+  assert.doesNotMatch(fullSteps[2].command, /SKILL\.md/);
+  assert.equal(
+    fullSteps[4].command,
+    'env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protocol https --scopes repo --web && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com',
+  );
+
+  const aiStudioSteps = buildBundleDirectSteps({
+    ...baseOpts,
+    mode: 'ai-studio',
+    downloadTarget: 'cwd',
+    withSkill: true,
+  });
+  assert.match(aiStudioSteps[0].command, /slim-linux-x86_64\.tar\.gz -o "\.\/slim-linux-x86_64\.tar\.gz"/);
+  assert.match(aiStudioSteps[1].command, /awk -v f="slim-linux-x86_64\.tar\.gz".*\| sha256sum -c -$/);
+  assert.match(aiStudioSteps[2].command, /SKILL\.md/);
+  assert.match(aiStudioSteps[2].command, /\$HOME\/\.agents\/skills\/cloud-token-tools\/SKILL\.md/);
+
+  const onlySteps = buildBundleDirectSteps({ ...baseOpts, mode: 'only' });
+  assert.match(onlySteps[0].command, /full-linux-x86_64\.tar\.gz/);
+
+  const homeSteps = buildBundleDirectSteps({ ...baseOpts, downloadTarget: 'cwd' }, { layout: 'home' });
+  assert.equal(homeSteps.length, 5);
+  assert.match(homeSteps[0].command, /full-home-linux-x86_64\.tar\.gz/);
+  assert.equal(homeSteps[2].command, 'tar -xzf "./full-home-linux-x86_64.tar.gz" -C ~');
+  assert.equal(homeSteps[3].command, 'export PATH="$HOME/.local/bin:$PATH" && agct doctor');
+  assert.equal(homeSteps[4].command, 'agct auth');
+});
+
+test('installCommands buildCompactBundleCommand executes cleanly in bash, verifies SHA256 strictly, moves ai_kit/SKILL.md, and cleans temp files', async () => {
+  const { buildCompactBundleCommand } = await import('./installCommands.ts');
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-compact-'));
+  const bundleBuf = makeTarGz({
+    'hello-cli': { content: makeFakeExecutable('hello-cli', '2.0.0'), mode: 0o755 },
+    '.bundle-meta/ai_kit/__init__.py': { content: '# ai_kit\n' },
+    '.bundle-meta/SKILL.md': { content: '# skill\n' },
+  });
+  const goodSha = crypto.createHash('sha256').update(bundleBuf).digest('hex');
+
+  const srv = await startMockServer({
+    '/full-linux-x86_64.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(bundleBuf);
+    },
+    '/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      res.end(`${goodSha}  full-linux-x86_64.tar.gz\n`);
+    },
+    '/bad/full-linux-x86_64.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(bundleBuf);
+    },
+    '/bad/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      res.end(`${'0'.repeat(64)}  full-linux-x86_64.tar.gz\n`);
+    },
+    '/missing/full-linux-x86_64.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(bundleBuf);
+    },
+    '/missing/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      res.end(`${goodSha}  other-linux-x86_64.tar.gz\n`);
+    },
+  });
+
+  const baseOpts = {
+    platform: 'linux' as const,
+    mode: 'full' as const,
+    selectedTools: [],
+    ref: '',
+    withSkill: true,
+    fast: false,
+    verify: false,
+    noBundle: false,
+    noGhLogin: false,
+    noPkg: false,
+    noLink: false,
+    force: false,
+    noRc: false,
+    jobs: 'auto' as const,
+    useCache: false,
+    downloadTarget: 'cache' as const,
+  };
+
+  try {
+    const okCmd = buildCompactBundleCommand(baseOpts, {
+      verify: true,
+      includeGhAuth: false,
+      bundleBaseUrl: srv.baseUrl,
+    });
+    assert.equal(/[\r\n]/.test(okCmd), false);
+    assert.doesNotMatch(okCmd, /install\.sh/);
+    assert.doesNotMatch(okCmd, /\/tmp\//);
+
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        'bash',
+        ['-c', `${okCmd} && command -v hello-cli`],
+        { env: { ...process.env, HOME: tmpHome }, encoding: 'utf8', timeout: 10000 },
+        (err, stdout, stderr) => {
+          if (err) {
+            reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+            return;
+          }
+          assert.match(stdout, /\.local\/bin\/hello-cli/);
+          resolve();
+        },
+      );
+    });
+
+    assert.equal(fs.existsSync(path.join(tmpHome, '.local', 'lib', 'ai-kit', 'ai_kit', '__init__.py')), true);
+    assert.equal(fs.existsSync(path.join(tmpHome, '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(tmpHome, '.local', 'bin', '.bundle-meta')), false);
+    assert.equal(fs.existsSync(path.join(tmpHome, '.cache', 'agct', 'full-linux-x86_64.tar.gz')), false);
+    assert.equal(fs.existsSync(path.join(tmpHome, '.cache', 'agct', 'SHA256SUMS.txt')), false);
+
+    // Corrupted checksum must fail closed
+    const badCmd = buildCompactBundleCommand(baseOpts, {
+      verify: true,
+      bundleBaseUrl: `${srv.baseUrl}/bad`,
+    });
+    const badFailed = await new Promise<boolean>((resolve) => {
+      execFile('bash', ['-c', badCmd], { env: { ...process.env, HOME: tmpHome } }, (err) => {
+        resolve(Boolean(err));
+      });
+    });
+    assert.equal(badFailed, true, 'bad SHA256 must fail closed');
+
+    // Missing checksum entry must also fail closed
+    const missingCmd = buildCompactBundleCommand(baseOpts, {
+      verify: true,
+      bundleBaseUrl: `${srv.baseUrl}/missing`,
+    });
+    const missingFailed = await new Promise<boolean>((resolve) => {
+      execFile('bash', ['-c', missingCmd], { env: { ...process.env, HOME: tmpHome } }, (err) => {
+        resolve(Boolean(err));
+      });
+    });
+    assert.equal(missingFailed, true, 'missing SHA256 entry must fail closed');
+
+    // Unverified shortest mode and optional gh auth flag
+    const shortNoGh = buildCompactBundleCommand(
+      { ...baseOpts, withSkill: false },
+      { verify: false, includeGhAuth: false, bundleBaseUrl: srv.baseUrl },
+    );
+    assert.equal(shortNoGh.length < okCmd.length, true);
+    assert.doesNotMatch(shortNoGh, /SHA256SUMS\.txt/);
+
+    const shortWithGh = buildCompactBundleCommand(
+      { ...baseOpts, withSkill: false },
+      { verify: false, includeGhAuth: true },
+    );
+    assert.equal(/[\r\n]/.test(shortWithGh), false);
+    assert.doesNotMatch(shortWithGh, /SHA256SUMS\.txt/);
+    assert.match(shortWithGh, /env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github\.com --git-protocol https --scopes repo --web/);
+    assert.match(shortWithGh, /env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github\.com/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('build-home-bundle.sh + home-layout compact command + agct (doctor, auth, finalize) work end-to-end with zero post-processing', async () => {
+  const { buildCompactBundleCommand } = await import('./installCommands.ts');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-home-e2e-'));
+  const workDir = path.join(tmpRoot, 'build');
+  const testHome = path.join(tmpRoot, 'home');
+  const shimDir = path.join(tmpRoot, 'shims');
+  const ghLog = path.join(tmpRoot, 'gh.log');
+  const gitConfig = path.join(testHome, '.gitconfig');
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.mkdirSync(testHome, { recursive: true });
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.writeFileSync(gitConfig, '[credential "https://github.com"]\n\thelper = !gh auth git-credential\n\thelper =\n', 'utf8');
+
+  const legacyPath = path.join(workDir, 'full-linux-x86_64.tar.gz');
+  const homeBundlePath = path.join(workDir, 'full-home-linux-x86_64.tar.gz');
+  const sumsPath = path.join(workDir, 'SHA256SUMS.txt');
+
+  // Legacy bundle with non-portable peek-data wrapper, .bundle-meta/ai_kit, and SKILL.md
+  const legacyBuf = makeTarGz({
+    'hello-cli': { content: makeFakeExecutable('hello-cli', '3.0.0'), mode: 0o755 },
+    'peek-data': { content: '#!/usr/bin/env python3\nprint("old")\n', mode: 0o755 },
+    ...makeAiKitFiles('.bundle-meta/ai_kit'),
+    '.bundle-meta/SKILL.md': { content: '# Home Skill\n' },
+  });
+  fs.writeFileSync(legacyPath, legacyBuf);
+
+  const buildScript = path.resolve(process.cwd(), 'scripts', 'build-home-bundle.sh');
+  const agctSrc = path.resolve(process.cwd(), 'bin', 'agct');
+  execFileSync(
+    'bash',
+    [buildScript, '--input', legacyPath, '--output', homeBundlePath, '--agct', agctSrc, '--sums', sumsPath],
+    { encoding: 'utf8' },
+  );
+
+  const homeBundleBuf = fs.readFileSync(homeBundlePath);
+  const sumsTxt = fs.readFileSync(sumsPath, 'utf8');
+  assert.match(sumsTxt, /^[0-9a-f]{64}  full-home-linux-x86_64\.tar\.gz$/m);
+
+  // Mock gh CLI: initially shadowed by GITHUB_TOKEN or missing repo scope -> refresh upgrades to repo -> setup-git writes helper
+  const upgradedFlag = path.join(tmpRoot, 'upgraded');
+  fs.writeFileSync(
+    path.join(shimDir, 'gh'),
+    `#!/usr/bin/env bash
+echo "TOK=\${GITHUB_TOKEN:-unset}:\${GH_TOKEN:-unset} ARGS=$*" >> "${ghLog}"
+case "$1 $2" in
+  "auth status")
+    echo "github.com"
+    echo "  ✓ Logged in to github.com account user1 (keyring)"
+    echo "  - Active account: true"
+    if [ -f "${upgradedFlag}" ] && [ -z "\${GITHUB_TOKEN:-}\${GH_TOKEN:-}" ]; then
+      echo "  - Token scopes: 'repo', 'gist'"
+    else
+      echo "  - Token scopes: 'public_repo', 'repo:status'"
+    fi
+    exit 0
+    ;;
+  "auth refresh")
+    : > "${upgradedFlag}"
+    exit 0
+    ;;
+  "auth setup-git")
+    git config --global --replace-all credential.https://github.com.helper "!${shimDir}/gh auth git-credential"
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const srv = await startMockServer({
+    '/full-home-linux-x86_64.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(homeBundleBuf);
+    },
+    '/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      res.end(sumsTxt);
+    },
+  });
+
+  try {
+    const homeCmd = buildCompactBundleCommand(
+      {
+        platform: 'linux',
+        mode: 'full',
+        selectedTools: [],
+        ref: '',
+        withSkill: false,
+        fast: false,
+        verify: false,
+        noBundle: false,
+        noGhLogin: false,
+        noPkg: false,
+        noLink: false,
+        force: false,
+        noRc: false,
+        jobs: 'auto',
+        useCache: false,
+        downloadTarget: 'cwd',
+      },
+      {
+        layout: 'home',
+        verify: true,
+        includeGhAuth: true,
+        bundleBaseUrl: srv.baseUrl,
+      },
+    );
+    assert.equal(/[\r\n]/.test(homeCmd), false);
+    assert.doesNotMatch(homeCmd, /\.bundle-meta/);
+    assert.match(homeCmd, /tar -xzf "\$F" -C ~ && rm -f "\$F" SHA256SUMS\.txt && export PATH="\$HOME\/\.local\/bin:\$PATH" && agct auth$/);
+
+    const runDir = path.join(tmpRoot, 'cwd');
+    fs.mkdirSync(runDir, { recursive: true });
+    const out = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'bash',
+        ['-c', `${homeCmd} && peek-data && agct doctor`],
+        {
+          cwd: runDir,
+          env: {
+            ...process.env,
+            HOME: testHome,
+            GIT_CONFIG_GLOBAL: gitConfig,
+            GITHUB_TOKEN: 'readonly-token',
+            PATH: `${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+          },
+          encoding: 'utf8',
+          timeout: 15000,
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+            return;
+          }
+          resolve(stdout);
+        },
+      );
+    });
+
+    assert.match(out, /peek-data 1\.0\.0/);
+    assert.match(out, /AI_KIT=ok/);
+    assert.match(out, /ON_PATH=yes/);
+    assert.match(out, /GITHUB_GIT_CRED=ok/);
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'bin', '.bundle-meta')), false);
+    assert.equal(fs.existsSync(path.join(testHome, '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(runDir, 'full-home-linux-x86_64.tar.gz')), false);
+    assert.equal(fs.existsSync(path.join(runDir, 'SHA256SUMS.txt')), false);
+
+    const ghCalls = fs.readFileSync(ghLog, 'utf8');
+    assert.match(ghCalls, /TOK=unset:unset ARGS=auth refresh --hostname github\.com --scopes repo/);
+    assert.match(ghCalls, /TOK=unset:unset ARGS=auth setup-git --hostname github\.com/);
+
+    // Also test agct finalize on a legacy .bundle-meta layout
+    const legacyHome = path.join(tmpRoot, 'legacy-home');
+    const legacyBin = path.join(legacyHome, '.local', 'bin');
+    fs.mkdirSync(path.join(legacyBin, '.bundle-meta', 'ai_kit'), { recursive: true });
+    fs.writeFileSync(path.join(legacyBin, '.bundle-meta', 'ai_kit', '__init__.py'), '# ok\n');
+    fs.writeFileSync(path.join(legacyBin, '.bundle-meta', 'SKILL.md'), '# skill\n');
+    const finOut = execFileSync(
+      'python3',
+      [agctSrc, 'finalize', '--bin-dir', legacyBin, '--lib-dir', path.join(legacyHome, '.local', 'lib', 'ai-kit'), '--skill-dir', path.join(legacyHome, '.agents', 'skills', 'cloud-token-tools'), '--with-skill'],
+      { encoding: 'utf8' },
+    );
+    assert.match(finOut, /FINALIZE_OK.*ai_kit=moved.*skill=installed/);
+    assert.equal(fs.existsSync(path.join(legacyBin, '.bundle-meta')), false);
+    assert.equal(fs.existsSync(path.join(legacyHome, '.local', 'lib', 'ai-kit', 'ai_kit', '__init__.py')), true);
+    assert.equal(fs.existsSync(path.join(legacyHome, '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('agct setup/install/update: SHA256 fail-closed, instant up-to-date skip, tar traversal defense, shell rc idempotency, token-file stdin auth, and buildAgctBootstrapCommand', async () => {
+  const { buildAgctBootstrapCommand } = await import('./installCommands.ts');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agct-allinone-'));
+  const testHome = path.join(tmpRoot, 'home');
+  const binDir = path.join(testHome, '.local', 'bin');
+  const libDir = path.join(testHome, '.local', 'lib', 'ai-kit');
+  const skillDir = path.join(testHome, '.agents', 'skills', 'cloud-token-tools');
+  const cacheDir = path.join(testHome, '.cache', 'agct');
+  const shimDir = path.join(tmpRoot, 'shims');
+  const ghLog = path.join(tmpRoot, 'gh.log');
+  const tokenFile = path.join(tmpRoot, 'pat.txt');
+  const gitConfig = path.join(testHome, '.gitconfig');
+  fs.mkdirSync(testHome, { recursive: true });
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.writeFileSync(gitConfig, '', 'utf8');
+  fs.writeFileSync(tokenFile, 'github_pat_test_secret_12345\n', 'utf8');
+
+  const legacyBundle = makeTarGz({
+    'fast-cli': { content: makeFakeExecutable('fast-cli', '4.2.0'), mode: 0o755 },
+    ...makeAiKitFiles('.bundle-meta/ai_kit'),
+    '.bundle-meta/SKILL.md': { content: '# AGCT Skill\n' },
+  });
+  const legacySha = crypto.createHash('sha256').update(legacyBundle).digest('hex');
+
+  // Craft a malicious tar.gz containing a path-traversal entry (`../pwned`)
+  const evilTarPath = path.join(tmpRoot, 'evil.tar.gz');
+  execFileSync(
+    'python3',
+    [
+      '-c',
+      `import io, sys, tarfile
+with tarfile.open(sys.argv[1], 'w:gz') as tf:
+    data = b'pwned'
+    ti = tarfile.TarInfo('../pwned')
+    ti.size = len(data)
+    tf.addfile(ti, io.BytesIO(data))
+`,
+      evilTarPath,
+    ],
+  );
+  const evilBuf = fs.readFileSync(evilTarPath);
+  const evilSha = crypto.createHash('sha256').update(evilBuf).digest('hex');
+
+  let bundleDownloads = 0;
+  const srv = await startMockServer({
+    '/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      res.end(`${legacySha}  full-linux-x86_64.tar.gz\n`);
+    },
+    '/full-linux-x86_64.tar.gz': (_req, res) => {
+      bundleDownloads += 1;
+      res.writeHead(200);
+      res.end(legacyBundle);
+    },
+    '/evil/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      res.end(`${evilSha}  full-linux-x86_64.tar.gz\n`);
+    },
+    '/evil/full-linux-x86_64.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(evilBuf);
+    },
+  });
+
+  // Mock gh supporting `--with-token` via stdin (asserting token never appears in argv)
+  const loggedInFlag = path.join(tmpRoot, 'gh_ok');
+  fs.writeFileSync(
+    path.join(shimDir, 'gh'),
+    `#!/usr/bin/env bash
+echo "ARGV=$*" >> "${ghLog}"
+case "$1 $2" in
+  "auth login")
+    tok="$(cat)"
+    if [ "$tok" = "github_pat_test_secret_12345" ]; then
+      : > "${loggedInFlag}"
+      exit 0
+    fi
+    exit 1
+    ;;
+  "auth status")
+    if [ -f "${loggedInFlag}" ]; then
+      echo "github.com"
+      echo "  ✓ Logged in to github.com account patuser (keyring)"
+      exit 0
+    fi
+    exit 1
+    ;;
+  "api --hostname")
+    [ -f "${loggedInFlag}" ] && exit 0 || exit 1
+    ;;
+  "auth setup-git")
+    git config --global --replace-all credential.https://github.com.helper "!${shimDir}/gh auth git-credential"
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const agctSrc = path.resolve(process.cwd(), 'bin', 'agct');
+  const envBase = {
+    ...process.env,
+    HOME: testHome,
+    GIT_CONFIG_GLOBAL: gitConfig,
+    PATH: `${binDir}:${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+  };
+
+  try {
+    // 1. agct setup installs legacy bundle cleanly, moves ai_kit/SKILL.md, updates ~/.bashrc, and logs in via token-file stdin
+    const setupOut = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'python3',
+        [
+          agctSrc,
+          'setup',
+          'full',
+          '--bin-dir',
+          binDir,
+          '--lib-dir',
+          libDir,
+          '--skill-dir',
+          skillDir,
+          '--cache-dir',
+          cacheDir,
+          '--bundle-base',
+          srv.baseUrl,
+          '--with-skill',
+          '--token-file',
+          tokenFile,
+        ],
+        { env: envBase, encoding: 'utf8', timeout: 15000 },
+        (err, stdout, stderr) => {
+          if (err) reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+          else resolve(stdout);
+        },
+      );
+    });
+    assert.match(setupOut, /antigravity-cloud-tools \(full, legacy\) installed/);
+    assert.match(setupOut, /GITHUB_AUTH=ok/);
+    assert.match(setupOut, /GITHUB_GIT_CRED=ok/);
+    assert.equal(bundleDownloads, 1);
+    assert.equal(execFileSync(path.join(binDir, 'fast-cli'), ['--version'], { encoding: 'utf8' }).trim(), 'fast-cli 4.2.0');
+    assert.equal(execFileSync(path.join(binDir, 'peek-data'), [], { encoding: 'utf8' }).trim(), 'peek-data 1.0.0');
+    assert.equal(fs.existsSync(path.join(skillDir, 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(binDir, 'agct')), true);
+
+    const ghLogText = fs.readFileSync(ghLog, 'utf8');
+    assert.doesNotMatch(ghLogText, /github_pat_test_secret_12345/, 'token must never be passed on argv');
+    assert.match(ghLogText, /ARGV=auth login --hostname github\.com --git-protocol https --with-token/);
+
+    // 2. Second run (`agct update`) skips download completely via SHA256 match and keeps ~/.bashrc idempotent
+    const updateOut = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'python3',
+        [
+          agctSrc,
+          'update',
+          'full',
+          '--bin-dir',
+          binDir,
+          '--lib-dir',
+          libDir,
+          '--cache-dir',
+          cacheDir,
+          '--bundle-base',
+          srv.baseUrl,
+        ],
+        { env: envBase, encoding: 'utf8', timeout: 10000 },
+        (err, stdout, stderr) => {
+          if (err) reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+          else resolve(stdout);
+        },
+      );
+    });
+    assert.match(updateOut, /already up-to-date/);
+    assert.equal(bundleDownloads, 1, 'update must not re-download unchanged bundle');
+
+    const bashrcMatches = (fs.readFileSync(path.join(testHome, '.bashrc'), 'utf8').match(/\$HOME\/\.local\/bin/g) ?? []).length;
+    assert.equal(bashrcMatches, 1, '.bashrc PATH entry must be idempotent');
+
+    // 3. agct doctor --json outputs valid structured diagnostics
+    const docJson = execFileSync(
+      'python3',
+      [agctSrc, 'doctor', '--bin-dir', binDir, '--lib-dir', libDir, '--json'],
+      { env: envBase, encoding: 'utf8' },
+    );
+    const doc = JSON.parse(docJson) as Record<string, unknown>;
+    assert.equal(doc.INSTALLED_MODE, 'full');
+    assert.equal(doc.AI_KIT, 'ok');
+    assert.equal(doc.GITHUB_AUTH, 'ok');
+    assert.equal(doc.GITHUB_GIT_CRED, 'ok');
+
+    // 4. Tar path-traversal archive must be rejected before writing outside target
+    const evilFailed = await new Promise<boolean>((resolve) => {
+      execFile(
+        'python3',
+        [
+          agctSrc,
+          'install',
+          'full',
+          '--force',
+          '--bin-dir',
+          binDir,
+          '--lib-dir',
+          libDir,
+          '--cache-dir',
+          cacheDir,
+          '--bundle-base',
+          `${srv.baseUrl}/evil`,
+        ],
+        { env: envBase, encoding: 'utf8', timeout: 10000 },
+        (err) => resolve(Boolean(err)),
+      );
+    });
+    assert.equal(evilFailed, true, 'tar traversal archive must fail');
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'pwned')), false);
+
+    // 5. buildAgctBootstrapCommand emits single-line command and sanitizes refs
+    const boot = buildAgctBootstrapCommand(
+      {
+        platform: 'linux',
+        mode: 'ai-studio',
+        selectedTools: [],
+        ref: 'main; rm -rf /',
+        withSkill: true,
+        fast: false,
+        verify: false,
+        noBundle: false,
+        noGhLogin: false,
+        noPkg: false,
+        noLink: false,
+        force: false,
+        noRc: false,
+        jobs: 'auto',
+        useCache: false,
+        downloadTarget: 'cache',
+      },
+      { includeGhAuth: true, verify: true },
+    );
+    assert.equal(/[\r\n]/.test(boot), false);
+    assert.doesNotMatch(boot, /rm -rf/);
+    assert.match(boot, /\/main\/bin\/agct/);
+    assert.match(boot, /agct" setup slim --with-skill && export PATH="\$HOME\/\.local\/bin:\$PATH"$/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('buildUniversalInstallCommand auto-detects legacy vs home bundle, skips download when up-to-date, and fails closed on bad SHA256', async () => {
+  const { buildUniversalInstallCommand } = await import('./installCommands.ts');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-universal-'));
+  const testHome = path.join(tmpRoot, 'home');
+  const cwdDir = path.join(tmpRoot, 'cwd');
+  fs.mkdirSync(testHome, { recursive: true });
+  fs.mkdirSync(cwdDir, { recursive: true });
+
+  const legacyBuf = makeTarGz({
+    'u-cli': { content: makeFakeExecutable('u-cli', '1.0.0-legacy'), mode: 0o755 },
+    '.bundle-meta/ai_kit/__init__.py': { content: '# legacy ai_kit\n' },
+    '.bundle-meta/SKILL.md': { content: '# legacy skill\n' },
+  });
+  const legacySha = crypto.createHash('sha256').update(legacyBuf).digest('hex');
+
+  const homeBuf = makeTarGz({
+    '.local/bin/u-cli': { content: makeFakeExecutable('u-cli', '2.0.0-home'), mode: 0o755 },
+    '.local/lib/ai-kit/ai_kit/__init__.py': { content: '# home ai_kit\n' },
+    '.agents/skills/cloud-token-tools/SKILL.md': { content: '# home skill\n' },
+  });
+  const homeSha = crypto.createHash('sha256').update(homeBuf).digest('hex');
+
+  let legacyHits = 0;
+  let homeHits = 0;
+  let advertiseHome = false;
+  let corruptHomeSha = false;
+
+  const srv = await startMockServer({
+    '/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      const lines = [`${legacySha}  full-linux-x86_64.tar.gz`];
+      if (advertiseHome) {
+        lines.push(`${corruptHomeSha ? '0'.repeat(64) : homeSha}  full-home-linux-x86_64.tar.gz`);
+      }
+      res.end(lines.join('\n') + '\n');
+    },
+    '/full-linux-x86_64.tar.gz': (_req, res) => {
+      legacyHits += 1;
+      res.writeHead(200);
+      res.end(legacyBuf);
+    },
+    '/full-home-linux-x86_64.tar.gz': (_req, res) => {
+      homeHits += 1;
+      res.writeHead(200);
+      res.end(homeBuf);
+    },
+  });
+
+  const baseOpts = {
+    platform: 'linux' as const,
+    mode: 'full' as const,
+    selectedTools: [],
+    ref: '',
+    withSkill: true,
+    fast: false,
+    verify: false,
+    noBundle: false,
+    noGhLogin: false,
+    noPkg: false,
+    noLink: false,
+    force: false,
+    noRc: false,
+    jobs: 'auto' as const,
+    useCache: false,
+    downloadTarget: 'cache' as const,
+  };
+
+  const runBash = (cmd: string, cwd = cwdDir) =>
+    new Promise<string>((resolve, reject) => {
+      execFile(
+        'bash',
+        ['-c', cmd],
+        { cwd, env: { ...process.env, HOME: testHome }, encoding: 'utf8', timeout: 10000 },
+        (err, stdout, stderr) => {
+          if (err) reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+          else resolve(stdout);
+        },
+      );
+    });
+
+  try {
+    const cmd = buildUniversalInstallCommand(baseOpts, { bundleBaseUrl: srv.baseUrl });
+    assert.equal(/[\r\n]/.test(cmd), false);
+    assert.doesNotMatch(cmd, /install\.sh/);
+    assert.doesNotMatch(cmd, /\/tmp\//);
+
+    // 1. Today (legacy only): downloads legacy bundle once, moves ai_kit & SKILL.md, cleans .bundle-meta & cache
+    const out1 = await runBash(`${cmd} && u-cli --version`);
+    assert.match(out1, /u-cli 1\.0\.0-legacy/);
+    assert.equal(legacyHits, 1);
+    assert.equal(homeHits, 0);
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'lib', 'ai-kit', 'ai_kit', '__init__.py')), true);
+    assert.equal(fs.existsSync(path.join(testHome, '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'bin', '.bundle-meta')), false);
+    assert.equal(fs.existsSync(path.join(testHome, '.cache', 'agct', 'full-linux-x86_64.tar.gz')), false);
+
+    // 2. Re-run with unchanged SHA256SUMS: instant skip (zero new downloads!)
+    await runBash(cmd);
+    assert.equal(legacyHits, 1, 'identical SHA256 must skip re-download');
+    assert.equal(homeHits, 0);
+
+    // 3. Home bundle becomes available with corrupted SHA256: MUST fail closed (never fall back to legacy!)
+    advertiseHome = true;
+    corruptHomeSha = true;
+    let failedClosed = false;
+    try {
+      await runBash(cmd);
+    } catch {
+      failedClosed = true;
+    }
+    assert.equal(failedClosed, true, 'corrupt home bundle SHA256 must fail closed');
+    assert.equal(legacyHits, 1, 'must not silently fall back to legacy on bad SHA256');
+    assert.equal(homeHits, 1);
+
+    // 4. Home bundle valid SHA256: SAME command auto-upgrades to home bundle, then skips on next run
+    corruptHomeSha = false;
+    const out2 = await runBash(`${cmd} && u-cli --version`);
+    assert.match(out2, /u-cli 2\.0\.0-home/);
+    assert.equal(homeHits, 2);
+
+    await runBash(cmd);
+    assert.equal(homeHits, 2, 're-run after home upgrade must skip download');
+
+    // 5. cwd target must not delete cwd directory and --force re-downloads
+    const cwdForceCmd = buildUniversalInstallCommand(
+      { ...baseOpts, downloadTarget: 'cwd', force: true },
+      { bundleBaseUrl: srv.baseUrl },
+    );
+    fs.writeFileSync(path.join(cwdDir, 'keep.txt'), 'keep');
+    await runBash(cwdForceCmd, cwdDir);
+    assert.equal(homeHits, 3, '--force must re-download');
+    assert.equal(fs.existsSync(path.join(cwdDir, 'keep.txt')), true, 'cwd files must remain intact');
+    assert.equal(fs.existsSync(path.join(cwdDir, 'full-home-linux-x86_64.tar.gz')), false);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
 
 
 

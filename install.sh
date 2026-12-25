@@ -293,7 +293,7 @@ write_ai_kit_wrappers() {
 #!/usr/bin/env python3
 import os, sys
 _here = os.path.dirname(os.path.realpath(__file__))
-for _cand in (os.path.join(_here, "..", "lib", "ai-kit"), os.path.expanduser("~/.local/lib/ai-kit")):
+for _cand in (os.path.join(_here, "..", "lib", "ai-kit"), os.path.expanduser("~/.local/lib/ai-kit"), os.path.join(_here, ".bundle-meta")):
     if os.path.isdir(_cand):
         sys.path.insert(0, os.path.normpath(_cand))
         break
@@ -1213,8 +1213,14 @@ commit_staged_custom() {
 
 CUSTOM_INSTALLED=0
 if [ -n "$SCRIPT_DIR" ]; then
-  if install_custom_from_dir "$SCRIPT_DIR" "$BIN_DIR" "$LIB_DIR" "$SKILL_DIR"; then
-    CUSTOM_INSTALLED=1
+  if [ -d "${SCRIPT_DIR}/packages/ai-kit/src/ai_kit" ] || [ -d "${SCRIPT_DIR}/ai_kit" ]; then
+    if install_custom_from_dir "$SCRIPT_DIR" "$BIN_DIR" "$LIB_DIR" "$SKILL_DIR"; then
+      CUSTOM_INSTALLED=1
+    fi
+  elif [ -f "${SCRIPT_DIR}/bin/agct" ]; then
+    mkdir -p "$BIN_DIR"
+    cp "${SCRIPT_DIR}/bin/agct" "${BIN_DIR}/agct"
+    chmod +x "${BIN_DIR}/agct"
   fi
 fi
 

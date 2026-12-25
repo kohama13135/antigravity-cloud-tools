@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Copy, Plus, RotateCcw, Search, Terminal } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, Plus, RotateCcw, Search, Terminal } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   CATEGORY_META,
@@ -8,14 +8,20 @@ import {
   type ToolCategory,
 } from '../lib/toolCatalog';
 import {
+  buildAgctBootstrapCommand,
+  buildBundleDirectSteps,
+  buildCompactBundleCommand,
   buildOneLinerCommand,
   buildSafeStepCommands,
+  buildUniversalInstallCommand,
+  type BundleLayout,
   type DeliveryMode,
   type DownloadTarget,
   type InstallMode,
   type InstallPlatform as Platform,
   type JobsPreset,
 } from '../lib/installCommands';
+import { copyTextToClipboard } from '../lib/clipboard';
 
 const JOBS_PRESETS: { id: JobsPreset; label: string }[] = [
   { id: 'auto', label: 'Auto (6–12)' },
@@ -144,8 +150,13 @@ export function InstallBuilder({
   const [noGhLogin, setNoGhLogin] = useState(false);
   const [jobs, setJobs] = useState<JobsPreset>('auto');
   const [useCache, setUseCache] = useState(false);
-  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('safe-steps');
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('universal');
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget>('cache');
+  const [bundleLayout, setBundleLayout] = useState<BundleLayout>('legacy');
+  const [compactVerify, setCompactVerify] = useState(true);
+  const [compactGhAuth, setCompactGhAuth] = useState(false);
+  const [showAdvancedModes, setShowAdvancedModes] = useState(false);
+  const [showStepBreakdown, setShowStepBreakdown] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copiedStep, setCopiedStep] = useState<string | null>(null);
 
@@ -209,8 +220,45 @@ export function InstallBuilder({
     ],
   );
 
+  const effectiveDeliveryMode: DeliveryMode =
+    platform !== 'linux' &&
+    (deliveryMode === 'universal' ||
+      deliveryMode === 'bundle-direct' ||
+      deliveryMode === 'agct')
+      ? 'safe-steps'
+      : deliveryMode;
+  const universalCommand = useMemo(
+    () =>
+      buildUniversalInstallCommand(cmdOptions, {
+        includeGhAuth: compactGhAuth,
+      }),
+    [cmdOptions, compactGhAuth],
+  );
   const command = useMemo(() => buildOneLinerCommand(cmdOptions), [cmdOptions]);
   const safeSteps = useMemo(() => buildSafeStepCommands(cmdOptions), [cmdOptions]);
+  const bundleDirectSteps = useMemo(
+    () => buildBundleDirectSteps(cmdOptions, { layout: bundleLayout }),
+    [cmdOptions, bundleLayout],
+  );
+  const compactBundleCommand = useMemo(
+    () =>
+      buildCompactBundleCommand(cmdOptions, {
+        layout: bundleLayout,
+        verify: compactVerify,
+        includeGhAuth: compactGhAuth,
+      }),
+    [cmdOptions, bundleLayout, compactVerify, compactGhAuth],
+  );
+  const agctBootstrapCommand = useMemo(
+    () =>
+      buildAgctBootstrapCommand(cmdOptions, {
+        verify: compactVerify,
+        includeGhAuth: compactGhAuth,
+      }),
+    [cmdOptions, compactVerify, compactGhAuth],
+  );
+  const activeSteps =
+    effectiveDeliveryMode === 'bundle-direct' ? bundleDirectSteps : safeSteps;
 
   const toggleTool = (tool: string, switchToOnly = false) => {
     setSelectedTools((prev) =>
@@ -233,13 +281,15 @@ export function InstallBuilder({
   };
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(command);
+    const ok = await copyTextToClipboard(command);
+    if (!ok) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
 
   const handleCopyStep = async (stepId: string, stepCommand: string) => {
-    await navigator.clipboard.writeText(stepCommand);
+    const ok = await copyTextToClipboard(stepCommand);
+    if (!ok) return;
     setCopiedStep(stepId);
     setTimeout(() => {
       setCopiedStep((cur) => (cur === stepId ? null : cur));
@@ -253,7 +303,7 @@ export function InstallBuilder({
           <div>
             <h2 className="text-base font-semibold text-slate-900">Install Command Builder</h2>
             <p className="text-sm text-slate-500 mt-0.5">
-              <code className="font-mono text-slate-700">--core</code> は軽量のまま維持しつつ、<code className="font-mono text-slate-700">--full</code> に6分野・{newToolCount}種の静的CLIツールを追加（合計 <span className="font-mono tabular-nums text-slate-700">{TOOL_CATALOG.length}</span> 種）。Linux・Android ARM64 (Termux) で並列一括導入できます。
+              <code className="font-mono text-slate-700">--core</code> は軽量のまま維持しつつ、<code className="font-mono text-slate-700">--full</code> に6分野・{newToolCount}種の静的CLIツールを追加（合計 <span className="font-mono tabular-nums text-slate-700">{TOOL_CATALOG.length}</span> 種）。Linux x86_64 ではスクリプト不要の <code className="font-mono text-slate-700">tar</code> 直接展開＋任意の GitHub ブラウザ連携に対応します。
             </p>
           </div>
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
@@ -361,8 +411,14 @@ export function InstallBuilder({
               </div>
             )}
 
+            {(platform !== 'linux' ||
+              effectiveDeliveryMode !== 'universal' ||
+              showAdvancedModes) && (
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-700">
-              {platform === 'linux' && (
+              {platform === 'linux' &&
+                effectiveDeliveryMode !== 'universal' &&
+                effectiveDeliveryMode !== 'bundle-direct' &&
+                effectiveDeliveryMode !== 'agct' && (
                 <>
                   {mode === 'ai-studio' ? (
                     <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -427,24 +483,30 @@ export function InstallBuilder({
                   </label>
                 </>
               )}
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={force}
-                  onChange={(e) => setForce(e.target.checked)}
-                  className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                />
-                <span>Reinstall existing (--force)</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={noRc}
-                  onChange={(e) => setNoRc(e.target.checked)}
-                  className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                />
-                <span>Skip shell profile edits (--no-rc)</span>
-              </label>
+              {effectiveDeliveryMode !== 'bundle-direct' && (
+                <>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={force}
+                      onChange={(e) => setForce(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Reinstall existing (--force)</span>
+                  </label>
+                  {effectiveDeliveryMode !== 'universal' && (
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={noRc}
+                        onChange={(e) => setNoRc(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span>Skip shell profile edits (--no-rc)</span>
+                    </label>
+                  )}
+                </>
+              )}
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -452,43 +514,55 @@ export function InstallBuilder({
                   onChange={(e) => setUseCache(e.target.checked)}
                   className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                 />
-                <span>Reuse SHA256-verified cache (--cache)</span>
+                <span>
+                  {effectiveDeliveryMode === 'universal' ||
+                  effectiveDeliveryMode === 'bundle-direct'
+                    ? 'Keep downloaded archive'
+                    : 'Reuse SHA256-verified cache (--cache)'}
+                </span>
               </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={withSkill}
-                  onChange={(e) => setWithSkill(e.target.checked)}
-                  className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                />
-                <span>Include agent skill (--with-skill)</span>
-              </label>
+              {!(effectiveDeliveryMode === 'bundle-direct' && bundleLayout === 'home') && (
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={withSkill}
+                    onChange={(e) => setWithSkill(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                  />
+                  <span>Include agent skill (--with-skill)</span>
+                </label>
+              )}
             </div>
+            )}
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-              <span className="font-medium text-slate-700 whitespace-nowrap">
-                並列ワーカー数 (<code className="font-mono text-slate-800">--jobs</code>)
-              </span>
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
-                {JOBS_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => setJobs(preset.id)}
-                    className={`px-2.5 py-1 text-xs font-medium font-mono tabular-nums rounded whitespace-nowrap shrink-0 transition-colors ${
-                      jobs === preset.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+            {effectiveDeliveryMode !== 'universal' &&
+              effectiveDeliveryMode !== 'bundle-direct' &&
+              effectiveDeliveryMode !== 'agct' && (
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                <span className="font-medium text-slate-700 whitespace-nowrap">
+                  並列ワーカー数 (<code className="font-mono text-slate-800">--jobs</code>)
+                </span>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+                  {JOBS_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setJobs(preset.id)}
+                      className={`px-2.5 py-1 text-xs font-medium font-mono tabular-nums rounded whitespace-nowrap shrink-0 transition-colors ${
+                        jobs === preset.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-slate-500">
+                  個別取得・フォールバック時の同時接続上限を制御し、429リトライやI/O競合を防ぎます。
+                </span>
               </div>
-              <span className="text-slate-500">
-                個別取得・フォールバック時の同時接続上限を制御し、429リトライやI/O競合を防ぎます。
-              </span>
-            </div>
+            )}
             {platform === 'android' && (
               <p className="text-xs text-slate-500 leading-relaxed">
                 Android ARM64 (Termux / antigravity-android) では公式リポジトリ収録ツール（<code className="font-mono text-slate-700">miller</code>・<code className="font-mono text-slate-700">ouch</code>・<code className="font-mono text-slate-700">xh</code>・<code className="font-mono text-slate-700">lazygit</code>・<code className="font-mono text-slate-700">gitleaks</code>・<code className="font-mono text-slate-700">dust</code>・<code className="font-mono text-slate-700">bottom</code>・<code className="font-mono text-slate-700">fzf</code>・<code className="font-mono text-slate-700">zoxide</code>・<code className="font-mono text-slate-700">watchexec</code>・<code className="font-mono text-slate-700">tealdeer</code>・<code className="font-mono text-slate-700">age</code>・<code className="font-mono text-slate-700">sops</code>・<code className="font-mono text-slate-700">android-tools</code> 等）を1バッチの <code className="font-mono text-slate-700">pkg</code> で導入しつつ、非収録の静的バイナリ（<code className="font-mono text-slate-700">fx</code>・<code className="font-mono text-slate-700">websocat</code>・<code className="font-mono text-slate-700">step</code>・<code className="font-mono text-slate-700">mkcert</code>・<code className="font-mono text-slate-700">xq</code> 等）を同時並列取得して <code className="font-mono text-slate-700">$PREFIX/bin</code> に自動リンクします。
@@ -509,49 +583,98 @@ export function InstallBuilder({
           </label>
         )}
 
+        {(platform !== 'linux' ||
+          effectiveDeliveryMode !== 'universal' ||
+          showAdvancedModes) && (
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="max-w-xs w-full sm:w-auto">
-            <label className="block text-xs font-medium text-slate-600 mb-1" htmlFor="git-ref">
-              Pin branch or release tag (optional)
-            </label>
-            <input
-              id="git-ref"
-              type="text"
-              value={ref}
-              onChange={(e) => setRef(e.target.value)}
-              placeholder="e.g. v0.1.0"
-              className="w-full px-3 py-1.5 text-sm font-mono border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
-            />
-          </div>
+          {effectiveDeliveryMode !== 'universal' &&
+          effectiveDeliveryMode !== 'bundle-direct' ? (
+            <div className="max-w-xs w-full sm:w-auto">
+              <label className="block text-xs font-medium text-slate-600 mb-1" htmlFor="git-ref">
+                Pin branch or release tag (optional)
+              </label>
+              <input
+                id="git-ref"
+                type="text"
+                value={ref}
+                onChange={(e) => setRef(e.target.value)}
+                placeholder="e.g. v0.1.0"
+                className="w-full px-3 py-1.5 text-sm font-mono border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
+              />
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              バンドル取得元: <code className="font-mono text-slate-700">bundles-latest</code>（新旧バンドル自動判定・最新時スキップ）
+            </p>
+          )}
 
           {platform !== 'windows' && (
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-md">
+                {platform === 'linux' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryMode('universal')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                        effectiveDeliveryMode === 'universal'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      これ1本で完結（推奨）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryMode('agct')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                        effectiveDeliveryMode === 'agct'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      agct直接取得
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeliveryMode('bundle-direct')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                        effectiveDeliveryMode === 'bundle-direct'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      手動バンドル指定
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => setDeliveryMode('safe-steps')}
                   className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
-                    deliveryMode === 'safe-steps'
+                    effectiveDeliveryMode === 'safe-steps'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  安全ステップ形式（1行ずつ）
+                  安全ステップ形式
                 </button>
                 <button
                   type="button"
                   onClick={() => setDeliveryMode('oneliner')}
                   className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
-                    deliveryMode === 'oneliner'
+                    effectiveDeliveryMode === 'oneliner'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  標準ワンライナー
+                  install.sh ワンライナー
                 </button>
               </div>
 
-              {deliveryMode === 'safe-steps' && (
+              {(effectiveDeliveryMode === 'universal' ||
+                effectiveDeliveryMode === 'bundle-direct' ||
+                effectiveDeliveryMode === 'safe-steps') && (
                 <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
                   <button
                     type="button"
@@ -573,89 +696,397 @@ export function InstallBuilder({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    ./install.sh
+                    {effectiveDeliveryMode === 'safe-steps' ? './install.sh' : './'}
                   </button>
                 </div>
               )}
             </div>
           )}
         </div>
+        )}
 
-        {platform !== 'windows' && deliveryMode === 'safe-steps' ? (
+        {platform === 'linux' && effectiveDeliveryMode === 'universal' ? (
           <div className="space-y-3">
-            <p className="text-xs text-slate-600 leading-relaxed">
-              改行消失によるコマンド連結（<code className="font-mono text-slate-800">--fullexport</code>・<code className="font-mono text-slate-800">/tmp/install.shbash</code> 等）や <code className="font-mono text-slate-800">/tmp</code> 実行制限を避けるため、各ステップを改行なしの1行ずつ個別コピーできます。
-            </p>
-            {safeSteps.map((step) => (
-              <div
-                key={step.id}
-                className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800 text-xs">
-                  <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium">
-                    <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>{step.label}</span>
-                  </span>
+            <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 text-xs">
+                <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
+                  <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>とりあえずこれ1本（自動判定・最新時スキップ・SHA256検証）</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={compactGhAuth}
+                      onChange={(e) => setCompactGhAuth(e.target.checked)}
+                      className="rounded border-slate-600 bg-slate-800 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span>GitHub認証も含める</span>
+                  </label>
                   <button
                     type="button"
-                    onClick={() => handleCopyStep(step.id, step.command)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    onClick={() => handleCopyStep('universal', universalCommand)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium text-white bg-teal-700 hover:bg-teal-600 transition-colors whitespace-nowrap shrink-0"
                   >
-                    {copiedStep === step.id ? (
-                      <Check className="w-3.5 h-3.5 text-teal-400" />
+                    {copiedStep === 'universal' ? (
+                      <Check className="w-3.5 h-3.5" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
-                    {copiedStep === step.id ? 'Copied' : 'Copy 1-line'}
-                  </button>
-                </div>
-                <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
-                  {step.command}
-                </pre>
-                <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
-                  {step.note}
-                </div>
-              </div>
-            ))}
-
-            <div className="border border-slate-200 bg-slate-50 rounded-md p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-800">
-                  ダウンロードは成功したがインストールで拒否される場合の切り分け
-                </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setMode('core')}
-                    className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    --core で試す
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode('slim')}
-                    className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    --slim で試す
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNoBundle(true)}
-                    className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    --no-bundle をオン
+                    {copiedStep === 'universal' ? 'Copied' : 'Copy 1-line'}
                   </button>
                 </div>
               </div>
-              <div className="grid sm:grid-cols-2 gap-2 text-xs text-slate-600 leading-relaxed">
-                <div>
-                  <span className="font-medium text-slate-800">1. /tmp 制限 (noexec)</span>：Step 1 で <code className="font-mono text-slate-800">~/.cache</code> や <code className="font-mono text-slate-800">./install.sh</code> を使い、最新版 <code className="font-mono text-slate-800">install.sh</code> が内部作業領域も <code className="font-mono text-slate-800">BIN_DIR</code> と同一FSへ退避します。
-                </div>
-                <div>
-                  <span className="font-medium text-slate-800">2. 実行ポリシー拒否</span>：まず Step 3 の <code className="font-mono text-slate-800">--no-gh-login</code> で認証処理を分離し、必要に応じて軽量ティア（<code className="font-mono text-slate-800">--core</code> / <code className="font-mono text-slate-800">--slim</code>）や <code className="font-mono text-slate-800">git clone</code> 経由で切り分けます。
-                </div>
+              <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+                {universalCommand}
+              </pre>
+              <div className="px-4 py-2 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
+                使い分け不要：現行バンドルで今すぐ動き、Home直展開バンドル公開後は自動でそちらへ切り替わります。2回目以降はSHA256一致で即スキップし、厳格なLinux実行ポリシーも通過します。
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedModes((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
+              >
+                {showAdvancedModes ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {showAdvancedModes
+                    ? '詳細オプション・別方式を閉じる'
+                    : '詳細オプション・別方式を切り替える（agct / ステップ別 / install.sh）'}
+                </span>
+              </button>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                <span>導入後（Homeバンドル時）:</span>
+                {['agct update', 'agct auth', 'agct doctor'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => handleCopyStep(`u-${c}`, c)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 hover:bg-slate-200 rounded font-mono text-slate-700 transition-colors"
+                  >
+                    {c}
+                    {copiedStep === `u-${c}` && <Check className="w-3 h-3 text-teal-700" />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : platform === 'linux' && effectiveDeliveryMode === 'agct' ? (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              <code className="font-mono text-slate-800">bash install.sh</code> を使わず、Python標準ライブラリのみで動く管理CLI <code className="font-mono text-slate-800">agct</code> を1回だけ落として、SHA256検証・Home/現行バンドル自動判定・PATH永続化・GitHub認証まで全自動で完了します（2回目以降はSHA256一致で即スキップ）。
+            </p>
+            <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800 text-xs">
+                <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
+                  <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>agct 全自動セットアップ（1行・自動フォールバック）</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={compactVerify}
+                      onChange={(e) => setCompactVerify(e.target.checked)}
+                      className="rounded border-slate-600 bg-slate-800 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span>SHA256検証</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={compactGhAuth}
+                      onChange={(e) => setCompactGhAuth(e.target.checked)}
+                      className="rounded border-slate-600 bg-slate-800 text-teal-600 focus:ring-teal-500"
+                    />
+                    <span>GitHub連携も含める</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyStep('agct-bootstrap', agctBootstrapCommand)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-white bg-teal-700 hover:bg-teal-600 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {copiedStep === 'agct-bootstrap' ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedStep === 'agct-bootstrap' ? 'Copied' : 'Copy 1-line'}
+                  </button>
+                </div>
+              </div>
+              <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+                {agctBootstrapCommand}
+              </pre>
+              <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
+                main へ反映後に利用可能。厳格なポリシーで Python スクリプト実行も拒否される環境では左の「tar直接展開（推奨）」を使ってください。
+              </div>
+            </div>
+
+            <div className="border border-slate-200 bg-slate-50 rounded-md p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-slate-700">導入後の日常コマンド:</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'cmd-update', label: '高速更新', cmd: 'agct update' },
+                  { id: 'cmd-auth', label: 'GitHub連携', cmd: 'agct auth' },
+                  { id: 'cmd-doctor', label: '環境診断', cmd: 'agct doctor' },
+                  { id: 'cmd-logout', label: '認証解除', cmd: 'agct auth --logout' },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleCopyStep(item.id, item.cmd)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 hover:border-slate-300 rounded font-mono text-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    title={`${item.label} をコピー`}
+                  >
+                    <span>{item.cmd}</span>
+                    {copiedStep === item.id ? (
+                      <Check className="w-3 h-3 text-teal-700" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-slate-400" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : platform !== 'windows' &&
+        (effectiveDeliveryMode === 'bundle-direct' ||
+          effectiveDeliveryMode === 'safe-steps') ? (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {effectiveDeliveryMode === 'bundle-direct' ? (
+                <>
+                  <code className="font-mono text-slate-800">install.sh</code> を一切実行せず、事前ビルド済みアーカイブを <code className="font-mono text-slate-800">curl</code> + <code className="font-mono text-slate-800">sha256sum</code> + <code className="font-mono text-slate-800">tar</code> のみで導入します（Gemini Task Linux の実行ポリシー通過を確認済み）。
+                  {mode === 'only' && (
+                    <> <span className="text-slate-700 font-medium">※ Selective (--only) は <code className="font-mono">full</code> バンドルを使用します。</span></>
+                  )}
+                  {mode === 'ai-studio' && (
+                    <> <span className="text-slate-700 font-medium">※ AI Studio (--ai-studio) は <code className="font-mono">slim</code> バンドルを使用します。</span></>
+                  )}
+                </>
+              ) : (
+                <>
+                  改行消失によるコマンド連結（<code className="font-mono text-slate-800">--fullexport</code>・<code className="font-mono text-slate-800">/tmp/install.shbash</code> 等）や <code className="font-mono text-slate-800">/tmp</code> 実行制限を避けるため、各ステップを改行なしの1行ずつ個別コピーできます。
+                </>
+              )}
+            </p>
+            {effectiveDeliveryMode === 'bundle-direct' && (
+              <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
+                    <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>これ1行で完了（最短・推奨）</span>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-800 rounded">
+                      <button
+                        type="button"
+                        onClick={() => setBundleLayout('legacy')}
+                        className={`px-2 py-0.5 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                          bundleLayout === 'legacy'
+                            ? 'bg-slate-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        現行バンドル（今すぐ動作）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBundleLayout('home')}
+                        className={`px-2 py-0.5 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                          bundleLayout === 'home'
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Home直展開（最短・agct同梱）
+                      </button>
+                    </div>
+                    <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-800 rounded">
+                      <button
+                        type="button"
+                        onClick={() => setCompactVerify(true)}
+                        className={`px-2 py-0.5 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                          compactVerify
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        SHA256検証付き
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCompactVerify(false)}
+                        className={`px-2 py-0.5 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                          !compactVerify
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        検証なし最短
+                      </button>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={compactGhAuth}
+                        onChange={(e) => setCompactGhAuth(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-800 text-teal-600 focus:ring-teal-500"
+                      />
+                      <span>{bundleLayout === 'home' ? 'agct auth も実行' : 'GitHub認証も含める'}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyStep('compact-bundle', compactBundleCommand)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-white bg-teal-700 hover:bg-teal-600 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {copiedStep === 'compact-bundle' ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedStep === 'compact-bundle' ? 'Copied' : 'Copy 1-line'}
+                    </button>
+                  </div>
+                </div>
+                <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+                  {compactBundleCommand}
+                </pre>
+                <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
+                  {bundleLayout === 'home'
+                    ? 'tar -xzf ... -C ~ だけで .local/bin・ai_kit・SKILL.md・agct が正しい位置へ展開されます（GitHub Actions の home-bundle-release.yml 実行後に利用可能）。'
+                    : '現行 bundles-latest でそのまま動作します。展開後に一時ファイルと .bundle-meta を自動削除します（Keep downloaded archive 有効時は保持）。'}
+                </div>
+              </div>
+            )}
+
+            {effectiveDeliveryMode === 'bundle-direct' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowStepBreakdown((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
+                >
+                  {showStepBreakdown ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {showStepBreakdown
+                      ? 'ステップ別の詳細を閉じる'
+                      : `1ステップずつ確認・実行する（全${activeSteps.length}ステップ）`}
+                  </span>
+                </button>
+                {bundleLayout === 'home' && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                    <span>導入後:</span>
+                    {['agct update', 'agct auth', 'agct doctor'].map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => handleCopyStep(`quick-${c}`, c)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 hover:bg-slate-200 rounded font-mono text-slate-700 transition-colors"
+                      >
+                        {c}
+                        {copiedStep === `quick-${c}` && <Check className="w-3 h-3 text-teal-700" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(effectiveDeliveryMode !== 'bundle-direct' || showStepBreakdown) &&
+              activeSteps.map((step) => (
+                <div
+                  key={step.id}
+                  className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800 text-xs">
+                    <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium">
+                      <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{step.label}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyStep(step.id, step.command)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {copiedStep === step.id ? (
+                        <Check className="w-3.5 h-3.5 text-teal-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedStep === step.id ? 'Copied' : 'Copy 1-line'}
+                    </button>
+                  </div>
+                  <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+                    {step.command}
+                  </pre>
+                  <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
+                    {step.note}
+                  </div>
+                </div>
+              ))}
+
+            {effectiveDeliveryMode === 'safe-steps' && (
+              <div className="border border-slate-200 bg-slate-50 rounded-md p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
+                    ダウンロードは成功したがインストールで拒否される場合の切り分け
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {platform === 'linux' && (
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryMode('bundle-direct')}
+                        className="px-2 py-1 text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        tar直接展開へ切替（推奨）
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMode('core')}
+                      className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      --core で試す
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode('slim')}
+                      className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      --slim で試す
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNoBundle(true)}
+                      className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      --no-bundle をオン
+                    </button>
+                  </div>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2 text-xs text-slate-600 leading-relaxed">
+                  <div>
+                    <span className="font-medium text-slate-800">1. /tmp 制限 (noexec)</span>：Step 1 で <code className="font-mono text-slate-800">~/.cache</code> や <code className="font-mono text-slate-800">./install.sh</code> を使い、最新版 <code className="font-mono text-slate-800">install.sh</code> が内部作業領域も <code className="font-mono text-slate-800">BIN_DIR</code> と同一FSへ退避します。
+                  </div>
+                  <div>
+                    <span className="font-medium text-slate-800">2. 実行ポリシー拒否</span>：<code className="font-mono text-slate-800">bash install.sh</code> 自体が拒否される環境では、上の「tar直接展開（推奨）」へ切り替えるとスクリプト実行を回避できます。
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden">

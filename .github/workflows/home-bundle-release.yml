@@ -1,0 +1,74 @@
+name: Build Home-Extractable Bundles
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'bin/agct'
+      - 'scripts/build-home-bundle.sh'
+      - '.github/workflows/home-bundle-release.yml'
+  workflow_run:
+    workflows: ['Build Prebuilt Bundles']
+    types: [completed]
+
+permissions:
+  contents: write
+
+jobs:
+  repack-home-bundles:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download existing bundles and repack to home-extractable layout
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+          chmod +x bin/agct scripts/build-home-bundle.sh
+
+          gh release download bundles-latest \
+            --pattern 'SHA256SUMS.txt' \
+            --dir "$WORK_DIR" || touch "$WORK_DIR/SHA256SUMS.txt"
+
+          UPLOAD_FILES=()
+          for tier in minimal slim core android-dev full; do
+            legacy="${tier}-linux-x86_64.tar.gz"
+            home_bundle="${tier}-home-linux-x86_64.tar.gz"
+            if gh release download bundles-latest --pattern "$legacy" --dir "$WORK_DIR"; then
+              ./scripts/build-home-bundle.sh \
+                --input "${WORK_DIR}/${legacy}" \
+                --output "${WORK_DIR}/${home_bundle}" \
+                --agct ./bin/agct \
+                --sums "${WORK_DIR}/SHA256SUMS.txt"
+
+              # Smoke test zero-post-processing extraction into a clean HOME
+              TEST_HOME="$(mktemp -d)"
+              tar -xzf "${WORK_DIR}/${home_bundle}" -C "$TEST_HOME"
+              test ! -e "${TEST_HOME}/.local/bin/.bundle-meta"
+              HOME="$TEST_HOME" PATH="${TEST_HOME}/.local/bin:${PATH}" "${TEST_HOME}/.local/bin/agct" doctor
+              rm -rf "$TEST_HOME"
+
+              UPLOAD_FILES+=("${WORK_DIR}/${home_bundle}")
+            fi
+          done
+
+          if [ "${#UPLOAD_FILES[@]}" -gt 0 ]; then
+            UPLOAD_FILES+=("${WORK_DIR}/SHA256SUMS.txt")
+            gh release upload bundles-latest "${UPLOAD_FILES[@]}" --clobber
+
+            # Also publish an immutable date-pinned snapshot tag for reproducible builds / rollback
+            SNAP_TAG="bundles-$(date -u +%Y%m%d)"
+            if gh release view "$SNAP_TAG" >/dev/null 2>&1; then
+              gh release upload "$SNAP_TAG" "${UPLOAD_FILES[@]}" --clobber
+            else
+              gh release create "$SNAP_TAG" "${UPLOAD_FILES[@]}" \
+                --title "Prebuilt Bundles (${SNAP_TAG})" \
+                --notes "Pinned snapshot of zero-post-processing home-extractable bundles with agct."
+            fi
+          fi

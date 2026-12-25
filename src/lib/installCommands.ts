@@ -8,7 +8,7 @@ export type InstallMode =
   | 'minimal'
   | 'only';
 export type JobsPreset = 'auto' | '4' | '8' | '12';
-export type DeliveryMode = 'safe-steps' | 'oneliner';
+export type DeliveryMode = 'universal' | 'bundle-direct' | 'agct' | 'safe-steps' | 'oneliner';
 export type DownloadTarget = 'cache' | 'cwd';
 
 export interface InstallCommandOptions {
@@ -31,7 +31,7 @@ export interface InstallCommandOptions {
 }
 
 export interface InstallStep {
-  id: 'download' | 'preflight' | 'install' | 'gh-auth';
+  id: 'download' | 'verify' | 'extract' | 'path' | 'preflight' | 'install' | 'gh-auth';
   label: string;
   note: string;
   command: string;
@@ -40,6 +40,8 @@ export interface InstallStep {
 
 const REPO_RAW_BASE =
   'https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools';
+const REPO_BUNDLE_BASE =
+  'https://github.com/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest';
 
 export function sanitizeGitRef(raw: string): string {
   const trimmed = raw.trim();
@@ -50,6 +52,18 @@ export function sanitizeGitRef(raw: string): string {
   return trimmed;
 }
 
+function resolveBundleTier(mode: InstallMode): string {
+  if (mode === 'ai-studio') return 'slim';
+  if (mode === 'only') return 'full';
+  return mode;
+}
+
+const GH_LOGIN_CMD =
+  'env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protocol https --scopes repo --web && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com';
+
+const GH_ENSURE_CMD =
+  '(env -u GITHUB_TOKEN -u GH_TOKEN gh auth status --hostname github.com >/dev/null 2>&1 || env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protocol https --scopes repo --web) && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com';
+
 function buildShellArgs(
   opts: InstallCommandOptions,
   cleanRef: string,
@@ -57,9 +71,10 @@ function buildShellArgs(
 ): string[] {
   const args: string[] = [];
   if (opts.mode === 'only') {
-    const tools = opts.selectedTools.length
-      ? opts.selectedTools.join(',')
-      : 'fzf,ouch,xh,dust';
+    const safeTools = opts.selectedTools
+      .map((t) => t.trim())
+      .filter((t) => /^[A-Za-z0-9._+-]+$/.test(t));
+    const tools = safeTools.length ? safeTools.join(',') : 'fzf,ouch,xh,dust';
     args.push(`--only ${tools}`);
   } else {
     args.push(`--${opts.mode}`);
@@ -101,6 +116,252 @@ export function buildOneLinerCommand(opts: InstallCommandOptions): string {
   const args = buildShellArgs(opts, cleanRef, false);
   const urlRef = cleanRef || 'main';
   return `curl -fsSL ${REPO_RAW_BASE}/${urlRef}/install.sh | bash -s -- ${args.join(' ')}`;
+}
+
+export type BundleLayout = 'legacy' | 'home';
+
+export interface BundleDirectOptions {
+  layout?: BundleLayout;
+}
+
+export function buildBundleDirectSteps(
+  opts: InstallCommandOptions,
+  bundleOpts: BundleDirectOptions = {},
+): InstallStep[] {
+  const layout: BundleLayout = bundleOpts.layout ?? 'legacy';
+  const bundleTier = resolveBundleTier(opts.mode);
+  const bundleName =
+    layout === 'home'
+      ? `${bundleTier}-home-linux-x86_64.tar.gz`
+      : `${bundleTier}-linux-x86_64.tar.gz`;
+  const isCache = opts.downloadTarget === 'cache';
+  const workDir = isCache ? '$HOME/.cache/agct' : '.';
+  const archivePath = isCache ? `${workDir}/${bundleName}` : `./${bundleName}`;
+  const sumsPath = isCache ? `${workDir}/SHA256SUMS.txt` : './SHA256SUMS.txt';
+
+  const downloadCmd =
+    layout === 'home'
+      ? isCache
+        ? `mkdir -p "${workDir}" && curl -fsSL ${REPO_BUNDLE_BASE}/${bundleName} -o "${archivePath}" ${REPO_BUNDLE_BASE}/SHA256SUMS.txt -o "${sumsPath}"`
+        : `curl -fsSL ${REPO_BUNDLE_BASE}/${bundleName} -o "${archivePath}" ${REPO_BUNDLE_BASE}/SHA256SUMS.txt -o "${sumsPath}"`
+      : isCache
+        ? `mkdir -p "$HOME/.local/bin" "${workDir}" && curl -fsSL ${REPO_BUNDLE_BASE}/${bundleName} -o "${archivePath}" ${REPO_BUNDLE_BASE}/SHA256SUMS.txt -o "${sumsPath}"`
+        : `mkdir -p "$HOME/.local/bin" && curl -fsSL ${REPO_BUNDLE_BASE}/${bundleName} -o "${archivePath}" ${REPO_BUNDLE_BASE}/SHA256SUMS.txt -o "${sumsPath}"`;
+
+  const verifyCmd = isCache
+    ? `awk -v f="${bundleName}" '$2==f||$2=="*"f' "${sumsPath}" | (cd "${workDir}" && sha256sum -c -)`
+    : `awk -v f="${bundleName}" '$2==f||$2=="*"f' "${sumsPath}" | sha256sum -c -`;
+
+  if (layout === 'home') {
+    return [
+      {
+        id: 'download',
+        label: 'Step 1 · Home直展開バンドル＆チェックサム取得（curl のみ）',
+        note: `install.sh を使わず ${bundleName}（.local/bin + ai_kit + agct 同梱）と SHA256SUMS.txt を1回の curl で取得します。`,
+        command: downloadCmd,
+      },
+      {
+        id: 'verify',
+        label: 'Step 2 · SHA256 検証（推奨・読み取り専用）',
+        note: 'ダウンロードしたアーカイブが公式チェックサムと一致することを確認します。',
+        command: verifyCmd,
+        optional: true,
+      },
+      {
+        id: 'extract',
+        label: 'Step 3 · ホーム直展開（後処理ゼロ）',
+        note: '~/.local/bin・~/.local/lib/ai-kit・agct がそのまま正しい階層へ展開されます（mv や .bundle-meta 削除は不要）。',
+        command: `tar -xzf "${archivePath}" -C ~`,
+      },
+      {
+        id: 'path',
+        label: 'Step 4 · PATH 反映＆環境診断（agct doctor）',
+        note: 'PATH を通し、同梱の agct doctor でツール数・ai_kit・GitHub 認証状態を確認します。',
+        command: 'export PATH="$HOME/.local/bin:$PATH" && agct doctor',
+      },
+      {
+        id: 'gh-auth',
+        label: 'Step 5 · GitHub ブラウザ連携（agct auth）',
+        note: '未ログインまたは repo スコープ不足のときだけブラウザ OAuth 認証と git 認証ヘルパー設定を自動実行します。',
+        command: 'agct auth',
+        optional: true,
+      },
+    ];
+  }
+
+  const skillMove = opts.withSkill
+    ? ' && ([ ! -f "$HOME/.local/bin/.bundle-meta/SKILL.md" ] || (mkdir -p "$HOME/.agents/skills/cloud-token-tools" && mv "$HOME/.local/bin/.bundle-meta/SKILL.md" "$HOME/.agents/skills/cloud-token-tools/SKILL.md"))'
+    : '';
+  const extractCmd = `mkdir -p "$HOME/.local/bin" "$HOME/.local/lib/ai-kit" && tar -xzf "${archivePath}" -C "$HOME/.local/bin" && ([ ! -d "$HOME/.local/bin/.bundle-meta/ai_kit" ] || (rm -rf "$HOME/.local/lib/ai-kit/ai_kit" && mv "$HOME/.local/bin/.bundle-meta/ai_kit" "$HOME/.local/lib/ai-kit/ai_kit"))${skillMove} && rm -rf "$HOME/.local/bin/.bundle-meta"`;
+
+  const pathCmd =
+    'export PATH="$HOME/.local/bin:$PATH" && echo "installed: $(ls "$HOME/.local/bin" | wc -l) tools"';
+
+  return [
+    {
+      id: 'download',
+      label: 'Step 1 · バンドル＆チェックサム取得（curl のみ）',
+      note: `install.sh を使わず ${bundleName} と SHA256SUMS.txt を直接取得します。`,
+      command: downloadCmd,
+    },
+    {
+      id: 'verify',
+      label: 'Step 2 · SHA256 検証（推奨・読み取り専用）',
+      note: 'ダウンロードしたアーカイブが公式チェックサムと一致することを確認します。',
+      command: verifyCmd,
+      optional: true,
+    },
+    {
+      id: 'extract',
+      label: 'Step 3 · tar 直接展開＆ ai_kit 配置（スクリプト不使用）',
+      note: 'bash install.sh を実行せずに ~/.local/bin と ~/.local/lib/ai-kit へ展開します。',
+      command: extractCmd,
+    },
+    {
+      id: 'path',
+      label: 'Step 4 · PATH 反映＆導入数確認',
+      note: '現在のシェルで使えるように PATH を通し、導入されたコマンド数を確認します。',
+      command: pathCmd,
+    },
+    {
+      id: 'gh-auth',
+      label: 'Step 5 · GitHub ブラウザ連携（未ログイン時のみ）',
+      note: 'プライベートリポジトリの clone/push が必要な場合に、最小権限（repo）でブラウザ認証＋Git連携を行います。',
+      command: GH_LOGIN_CMD,
+      optional: true,
+    },
+  ];
+}
+
+export interface CompactBundleOptions {
+  layout?: BundleLayout;
+  verify?: boolean;
+  includeGhAuth?: boolean;
+  bundleBaseUrl?: string;
+}
+
+export function buildCompactBundleCommand(
+  opts: InstallCommandOptions,
+  compact: CompactBundleOptions = {},
+): string {
+  const layout: BundleLayout = compact.layout ?? 'legacy';
+  const verify = compact.verify ?? true;
+  const includeGhAuth = compact.includeGhAuth ?? false;
+  const bundleBase = compact.bundleBaseUrl || REPO_BUNDLE_BASE;
+  const bundleTier = resolveBundleTier(opts.mode);
+  const isCache = opts.downloadTarget === 'cache';
+
+  if (layout === 'home') {
+    const bundleName = `${bundleTier}-home-linux-x86_64.tar.gz`;
+    const ghPart = includeGhAuth ? ' && agct auth' : '';
+
+    if (isCache) {
+      const cleanup = opts.useCache
+        ? ''
+        : verify
+          ? ' && rm -f "$C/$F" "$C/SHA256SUMS.txt"'
+          : ' && rm -f "$C/$F"';
+      if (verify) {
+        return `U=${bundleBase} F=${bundleName} C="$HOME/.cache/agct" && mkdir -p "$C" && curl -fsSL "$U/$F" -o "$C/$F" "$U/SHA256SUMS.txt" -o "$C/SHA256SUMS.txt" && awk -v f="$F" '$2==f||$2=="*"f' "$C/SHA256SUMS.txt" | (cd "$C" && sha256sum -c -) && tar -xzf "$C/$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+      }
+      return `F=${bundleName} C="$HOME/.cache/agct" && mkdir -p "$C" && curl -fsSL "${bundleBase}/$F" -o "$C/$F" && tar -xzf "$C/$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+    }
+
+    const cleanup = opts.useCache
+      ? ''
+      : verify
+        ? ' && rm -f "$F" SHA256SUMS.txt'
+        : ' && rm -f "$F"';
+    if (verify) {
+      return `U=${bundleBase} F=${bundleName} && curl -fsSL "$U/$F" -o "$F" "$U/SHA256SUMS.txt" -o SHA256SUMS.txt && awk -v f="$F" '$2==f||$2=="*"f' SHA256SUMS.txt | sha256sum -c - && tar -xzf "$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+    }
+    return `F=${bundleName} && curl -fsSL "${bundleBase}/$F" -o "$F" && tar -xzf "$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+  }
+
+  const bundleName = `${bundleTier}-linux-x86_64.tar.gz`;
+  const cacheDir = isCache ? '$HOME/.cache/agct' : '.';
+  const mkdirTargets = isCache ? '"$B" "$L" "$C"' : '"$B" "$L"';
+
+  const header = verify
+    ? `U=${bundleBase} F=${bundleName} B="$HOME/.local/bin" L="$HOME/.local/lib/ai-kit" C="${cacheDir}"`
+    : `F=${bundleName} B="$HOME/.local/bin" L="$HOME/.local/lib/ai-kit" C="${cacheDir}"`;
+
+  const downloadPart = verify
+    ? `curl -fsSL "$U/$F" -o "$C/$F" "$U/SHA256SUMS.txt" -o "$C/SHA256SUMS.txt" && awk -v f="$F" '$2==f||$2=="*"f' "$C/SHA256SUMS.txt" | (cd "$C" && sha256sum -c -)`
+    : `curl -fsSL "${bundleBase}/$F" -o "$C/$F"`;
+
+  const skillMove = opts.withSkill
+    ? ' && ([ ! -f "$B/.bundle-meta/SKILL.md" ] || (mkdir -p "$HOME/.agents/skills/cloud-token-tools" && mv "$B/.bundle-meta/SKILL.md" "$HOME/.agents/skills/cloud-token-tools/SKILL.md"))'
+    : '';
+
+  const cleanupFiles = opts.useCache
+    ? ''
+    : verify
+      ? ' "$C/$F" "$C/SHA256SUMS.txt"'
+      : ' "$C/$F"';
+
+  const ghPart = includeGhAuth ? ` && ${GH_ENSURE_CMD}` : '';
+
+  return `${header} && mkdir -p ${mkdirTargets} && ${downloadPart} && tar -xzf "$C/$F" -C "$B" && ([ ! -d "$B/.bundle-meta/ai_kit" ] || (rm -rf "$L/ai_kit" && mv "$B/.bundle-meta/ai_kit" "$L/"))${skillMove} && rm -rf "$B/.bundle-meta"${cleanupFiles} && export PATH="$B:$PATH"${ghPart}`;
+}
+
+export interface UniversalInstallOptions {
+  includeGhAuth?: boolean;
+  bundleBaseUrl?: string;
+}
+
+export function buildUniversalInstallCommand(
+  opts: InstallCommandOptions,
+  universal: UniversalInstallOptions = {},
+): string {
+  const includeGhAuth = universal.includeGhAuth ?? false;
+  const bundleBase = universal.bundleBaseUrl || REPO_BUNDLE_BASE;
+  const bundleTier = resolveBundleTier(opts.mode);
+  const cacheDir = opts.downloadTarget === 'cwd' ? '.' : '~/.cache/agct';
+  const mkdirTargets = opts.downloadTarget === 'cwd' ? '"$B"' : '"$C" "$B"';
+
+  const skillMove = opts.withSkill
+    ? '&&([ ! -f "$M/SKILL.md" ]||(mkdir -p ~/.agents/skills/cloud-token-tools&&mv "$M/SKILL.md" ~/.agents/skills/cloud-token-tools/))'
+    : '';
+
+  const installCore = `curl -fsSL "$U/$F" -o "$C/$F"&&sha256sum -c -<<<"$R  $C/$F"&&case $F in *-home-*)tar -xzf "$C/$F" -C ~;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}&&rm -rf "$M";;esac&&echo "$R $F">"$B/.agct-sha256"`;
+
+  const installOrSkip = opts.force
+    ? `{ ${installCore};}`
+    : `{ grep -qxF "$R $F" "$B/.agct-sha256" 2>/dev/null||{ ${installCore};};}`;
+
+  const cleanup = opts.useCache ? '' : '&&rm -f "$C/$F"';
+  const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
+
+  return `U=${bundleBase} B=~/.local/bin C=${cacheDir} X=-linux-x86_64.tar.gz;mkdir -p ${mkdirTargets}&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&read R F<<<"$(awk -v h=${bundleTier}-home$X -v l=${bundleTier}$X '{sub(/^\\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}'<<<"$S")"&&[ "$R" ]&&${installOrSkip}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
+}
+
+export interface AgctBootstrapOptions {
+  includeGhAuth?: boolean;
+  verify?: boolean;
+  bundleBaseUrl?: string;
+}
+
+export function buildAgctBootstrapCommand(
+  opts: InstallCommandOptions,
+  agctOpts: AgctBootstrapOptions = {},
+): string {
+  const cleanRef = sanitizeGitRef(opts.ref);
+  const urlRef = cleanRef || 'main';
+  const tier = resolveBundleTier(opts.mode);
+  const includeGhAuth = agctOpts.includeGhAuth ?? !opts.noGhLogin;
+  const verify = agctOpts.verify ?? true;
+  const sub = includeGhAuth ? 'setup' : 'install';
+
+  const flags: string[] = [tier];
+  if (!verify) flags.push('--no-verify');
+  if (opts.withSkill) flags.push('--with-skill');
+  if (opts.useCache) flags.push('--cache');
+  if (opts.force) flags.push('--force');
+  if (opts.noRc) flags.push('--no-rc');
+  if (agctOpts.bundleBaseUrl) flags.push(`--bundle-base "${agctOpts.bundleBaseUrl}"`);
+
+  return `mkdir -p "$HOME/.local/bin" && curl -fsSL ${REPO_RAW_BASE}/${urlRef}/bin/agct -o "$HOME/.local/bin/agct" && chmod +x "$HOME/.local/bin/agct" && "$HOME/.local/bin/agct" ${sub} ${flags.join(' ')} && export PATH="$HOME/.local/bin:$PATH"`;
 }
 
 export function buildSafeStepCommands(
@@ -155,8 +416,7 @@ export function buildSafeStepCommands(
       id: 'gh-auth',
       label: 'Step 4 · GitHub ブラウザ連携（必要な場合のみ）',
       note: 'プライベートリポジトリの clone/push が必要なときだけ独立して実行します。',
-      command:
-        'gh auth login --hostname github.com --git-protocol https --scopes repo --web && gh auth setup-git',
+      command: GH_LOGIN_CMD,
       optional: true,
     });
   }

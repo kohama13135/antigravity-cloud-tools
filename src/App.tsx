@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { ApiDocs } from './components/ApiDocs.tsx';
 import { InstallBuilder } from './components/InstallBuilder.tsx';
+import { copyTextToClipboard } from './lib/clipboard.ts';
 import {
   SAMPLE_CODE_OUTLINE,
   SAMPLE_DIFF_LEFT,
@@ -437,7 +438,8 @@ export default function App() {
 
   const handleCopyOutput = async () => {
     if (!result?.output) return;
-    await navigator.clipboard.writeText(result.output);
+    const ok = await copyTextToClipboard(result.output);
+    if (!ok) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };

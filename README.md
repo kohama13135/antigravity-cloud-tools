@@ -5,12 +5,32 @@ Zero compilation — installs custom Python helpers and prebuilt binaries into `
 
 ## Quick Start (GitHub One-Liner)
 
-### Linux `x86_64` (Cloud Antigravity / Gemini Task)
+### Linux `x86_64` (Cloud Antigravity / Gemini Task — これ1本で完結)
+
+**Recommended single command** (no switching needed — works with current bundles today, auto-upgrades to Home-extractable bundles once published, skips download when already up-to-date, verifies SHA256 strictly, and passes strict `curl | bash` / `bash install.sh` execution policies):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
-export PATH="$HOME/.local/bin:$PATH"
+U=https://github.com/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest B=~/.local/bin C=~/.cache/agct X=-linux-x86_64.tar.gz;mkdir -p "$C" "$B"&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&read R F<<<"$(awk -v h=full-home$X -v l=full$X '{sub(/^\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}'<<<"$S")"&&[ "$R" ]&&{ grep -qxF "$R $F" "$B/.agct-sha256" 2>/dev/null||{ curl -fsSL "$U/$F" -o "$C/$F"&&sha256sum -c -<<<"$R  $C/$F"&&case $F in *-home-*)tar -xzf "$C/$F" -C ~;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))&&rm -rf "$M";;esac&&echo "$R $F">"$B/.agct-sha256";};}&&rm -f "$C/$F"&&export PATH="$B:$PATH"
 ```
+
+Optional GitHub private-repo login (clears read-only env tokens first):
+
+```bash
+env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protocol https --scopes repo --web && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com
+```
+
+Alternative modes (standard `install.sh` / direct `agct` / Docker):
+
+```bash
+# Standard install.sh one-liner (for environments that allow curl | bash):
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --full
+
+# Direct `agct` CLI bootstrap (Python stdlib only; setup / update / auth / doctor):
+mkdir -p "$HOME/.local/bin" && curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/bin/agct -o "$HOME/.local/bin/agct" && chmod +x "$HOME/.local/bin/agct" && "$HOME/.local/bin/agct" setup full && export PATH="$HOME/.local/bin:$PATH"
+```
+
+- **Bundled `agct` commands**: `agct setup [tier]` (install + PATH + GitHub auth), `agct update` (instant SHA256 skip when current), `agct auth` (browser OAuth, or non-interactive fine-grained PAT via `AGCT_GH_TOKEN` / `--token-file <path>`, or `--logout`), `agct doctor` (`--json` supported).
+- **Zero-startup Docker image**: `docker build -f docker/Dockerfile.cloud-tools --build-arg TIER=full -t agct-tools .` (also supports pinned `bundles-YYYYMMDD` snapshot tags published by `.github/workflows/home-bundle-release.yml`).
 
 ### Android `aarch64` (`antigravity-android` / Termux)
 
@@ -30,8 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools
 - Also install the agent skill (`~/.agents/skills/cloud-token-tools/SKILL.md`): add `--with-skill`
 - Fallback when `curl` piping is restricted:
   ```bash
-  git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git /tmp/antigravity-cloud-tools
-  bash /tmp/antigravity-cloud-tools/install.sh --full
+  git clone --depth 1 https://github.com/kohama13135/antigravity-cloud-tools.git "$HOME/.cache/antigravity-cloud-tools"
+  bash "$HOME/.cache/antigravity-cloud-tools/install.sh" --full
   ```
 
 ### Windows (Sync Custom Helpers & `ai-kit` from GitHub)

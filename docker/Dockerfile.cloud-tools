@@ -1,0 +1,19 @@
+# Pre-baked Cloud Linux environment with all antigravity-cloud-tools CLIs + agct
+# Build: docker build -f docker/Dockerfile.cloud-tools --build-arg TIER=full -t agct-tools .
+FROM ubuntu:24.04
+
+ARG TIER=full
+ARG BUNDLE_TAG=bundles-latest
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl git python3 \
+  && rm -rf /var/lib/apt/lists/*
+
+ENV PATH="/root/.local/bin:${PATH}"
+
+RUN mkdir -p /root/.local/bin \
+  && curl -fsSL "https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/bin/agct" -o /root/.local/bin/agct \
+  && chmod +x /root/.local/bin/agct \
+  && AGCT_BUNDLE_BASE="https://github.com/kohama13135/antigravity-cloud-tools/releases/download/${BUNDLE_TAG}" \
+     agct install "${TIER}" --with-skill --no-rc \
+  && agct doctor

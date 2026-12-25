@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { copyTextToClipboard } from '../lib/clipboard';
 
 const ENDPOINTS = [
   {
@@ -73,7 +74,8 @@ export function ApiDocs() {
       ep.method === 'GET'
         ? `curl -s ${origin}${ep.path}`
         : `curl -s -X POST ${origin}${ep.path} -H "Content-Type: application/json" -d '${ep.body}'`;
-    await navigator.clipboard.writeText(cmd);
+    const ok = await copyTextToClipboard(cmd);
+    if (!ok) return;
     setCopiedPath(ep.path);
     setTimeout(() => setCopiedPath(null), 1600);
   };
