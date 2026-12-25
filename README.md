@@ -10,10 +10,10 @@ Zero compilation — installs custom Python helpers and prebuilt binaries into `
 **Recommended single command** (no switching needed — works with current bundles today, auto-upgrades to Home-extractable bundles once published, skips download when already up-to-date, verifies SHA256 strictly, and passes strict `curl | bash` / `bash install.sh` execution policies):
 
 ```bash
-U=https://github.com/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest B=~/.local/bin C=~/.cache/agct X=-linux-x86_64.tar.gz;mkdir -p "$C" "$B"&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&read R F<<<"$(awk -v h=full-home$X -v l=full$X '{sub(/^\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}'<<<"$S")"&&[ "$R" ]&&{ grep -qxF "$R $F" "$B/.agct-sha256" 2>/dev/null||{ curl -fsSL "$U/$F" -o "$C/$F"&&sha256sum -c -<<<"$R  $C/$F"&&case $F in *-home-*)tar -xzf "$C/$F" -C ~;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))&&rm -rf "$M";;esac&&echo "$R $F">"$B/.agct-sha256";};}&&rm -f "$C/$F"&&export PATH="$B:$PATH"
+U=https://github.com/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest B=~/.local/bin C=~/.cache/agct X=-linux-x86_64.tar.gz;mkdir -p "$C" "$B"&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&P=$(printf '%s\n' "$S"|awk -v h=full-home$X -v l=full$X '{sub(/^\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}')&&[ "$P" ]&&R=${P%% *}&&F=${P#* }&&{ grep -qxF "$R $F" "$B/.agct-sha256" 2>/dev/null||{ curl -fsSL "$U/$F" -o "$C/$F"&&printf '%s  %s\n' "$R" "$C/$F"|sha256sum -c -&&case $F in *-home-*)tar -xzf "$C/$F" -C ~;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))&&rm -rf "$M";;esac&&printf '%s %s\n' "$R" "$F">"$B/.agct-sha256";};}&&rm -f "$C/$F"&&export PATH="$B:$PATH"
 ```
 
-Optional GitHub private-repo login (clears read-only env tokens first):
+Optional GitHub private-repo login (always run separately from install to avoid execution-policy blocks):
 
 ```bash
 env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protocol https --scopes repo --web && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com

@@ -64,6 +64,12 @@ const GH_LOGIN_CMD =
 const GH_ENSURE_CMD =
   '(env -u GITHUB_TOKEN -u GH_TOKEN gh auth status --hostname github.com >/dev/null 2>&1 || env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protocol https --scopes repo --web) && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com';
 
+export const STANDALONE_GH_AUTH_COMMANDS = {
+  agctAuth: 'agct auth',
+  ghWebLogin: GH_LOGIN_CMD,
+  agctTokenFile: 'agct auth --token-file ~/.config/agct/gh_token',
+} as const;
+
 function buildShellArgs(
   opts: InstallCommandOptions,
   cleanRef: string,
@@ -324,7 +330,7 @@ export function buildUniversalInstallCommand(
     ? '&&([ ! -f "$M/SKILL.md" ]||(mkdir -p ~/.agents/skills/cloud-token-tools&&mv "$M/SKILL.md" ~/.agents/skills/cloud-token-tools/))'
     : '';
 
-  const installCore = `curl -fsSL "$U/$F" -o "$C/$F"&&sha256sum -c -<<<"$R  $C/$F"&&case $F in *-home-*)tar -xzf "$C/$F" -C ~;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}&&rm -rf "$M";;esac&&echo "$R $F">"$B/.agct-sha256"`;
+  const installCore = `curl -fsSL "$U/$F" -o "$C/$F"&&printf '%s  %s\\n' "$R" "$C/$F"|sha256sum -c -&&case $F in *-home-*)tar -xzf "$C/$F" -C ~;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}&&rm -rf "$M";;esac&&printf '%s %s\\n' "$R" "$F">"$B/.agct-sha256"`;
 
   const installOrSkip = opts.force
     ? `{ ${installCore};}`
@@ -333,7 +339,7 @@ export function buildUniversalInstallCommand(
   const cleanup = opts.useCache ? '' : '&&rm -f "$C/$F"';
   const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
 
-  return `U=${bundleBase} B=~/.local/bin C=${cacheDir} X=-linux-x86_64.tar.gz;mkdir -p ${mkdirTargets}&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&read R F<<<"$(awk -v h=${bundleTier}-home$X -v l=${bundleTier}$X '{sub(/^\\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}'<<<"$S")"&&[ "$R" ]&&${installOrSkip}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
+  return `U=${bundleBase} B=~/.local/bin C=${cacheDir} X=-linux-x86_64.tar.gz;mkdir -p ${mkdirTargets}&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&P=$(printf '%s\\n' "$S"|awk -v h=${bundleTier}-home$X -v l=${bundleTier}$X '{sub(/^\\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}')&&[ "$P" ]&&R=\${P%% *}&&F=\${P#* }&&${installOrSkip}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
 }
 
 export type BundleManifestLayout = 'short-home' | 'home' | 'legacy';
@@ -348,42 +354,110 @@ export interface PinnedBundleOptions {
 
 export const GHCR_IMAGE_BASE = 'ghcr.io/kohama13135/antigravity-cloud-tools';
 
-export function buildPinnedBundleCommand(
-  opts: InstallCommandOptions,
-  pinned: PinnedBundleOptions,
-): string | null {
+function validatePinnedInputs(pinned: PinnedBundleOptions): {
+  sha: string;
+  file: string;
+  rawBase: string;
+} | null {
   const sha = pinned.sha256.trim().toLowerCase();
   const file = pinned.bundleFile.trim();
   if (!/^[0-9a-f]{64}$/.test(sha)) return null;
   if (!/^[A-Za-z0-9._-]+\.(tar\.gz|tgz)$/.test(file) || file.includes('..')) {
     return null;
   }
-
   const rawBase = (pinned.bundleBaseUrl || REPO_BUNDLE_BASE).replace(/\/+$/, '');
   if (!/^https:\/\/[A-Za-z0-9._:/-]+$|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/[A-Za-z0-9._/-]*)?$/.test(rawBase)) {
     return null;
   }
+  return { sha, file, rawBase };
+}
+
+export function buildPinnedBundleCommand(
+  opts: InstallCommandOptions,
+  pinned: PinnedBundleOptions,
+): string | null {
+  const valid = validatePinnedInputs(pinned);
+  if (!valid) return null;
+  const { sha, file, rawBase } = valid;
 
   const isCwd = opts.downloadTarget === 'cwd';
   const filePath = isCwd ? `./${file}` : `~/.cache/agct/${file}`;
-  const fileExpr = '"$F"';
   const url = `${rawBase}/${file}`;
   const includeGhAuth = pinned.includeGhAuth ?? false;
 
   if (pinned.layout === 'short-home' || pinned.layout === 'home') {
     const mkdirPart = isCwd ? '' : 'mkdir -p ~/.cache/agct&&';
-    const cleanup = opts.useCache ? '' : `&&rm ${fileExpr}`;
+    const cleanup = opts.useCache ? '' : '&&rm -f "$F"';
     const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
-    return `F=${filePath};${mkdirPart}curl -fsSL ${url} -o ${fileExpr}&&sha256sum -c -<<<"${sha}  $F"&&tar -xzf ${fileExpr} -C ~${cleanup}&&export PATH=~/.local/bin:$PATH${ghPart}`;
+    return `F=${filePath};${mkdirPart}curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C ~${cleanup}&&export PATH=~/.local/bin:$PATH${ghPart}`;
   }
 
   const mkdirTargets = isCwd ? '"$B"' : '~/.cache/agct "$B"';
   const skillMove = opts.withSkill
     ? '&&([ ! -f "$M/SKILL.md" ]||(mkdir -p ~/.agents/skills/cloud-token-tools&&mv "$M/SKILL.md" ~/.agents/skills/cloud-token-tools/))'
     : '';
-  const cleanup = opts.useCache ? '&&rm -rf "$M"' : `&&rm -rf "$M" ${fileExpr}`;
+  const cleanup = opts.useCache ? '&&rm -rf "$M"' : '&&rm -rf "$M" "$F"';
   const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
-  return `B=~/.local/bin F=${filePath} L=~/.local/lib/ai-kit M=$B/.bundle-meta;mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o ${fileExpr}&&sha256sum -c -<<<"${sha}  $F"&&tar -xzf ${fileExpr} -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
+  return `B=~/.local/bin F=${filePath} L=~/.local/lib/ai-kit M=$B/.bundle-meta;mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
+}
+
+export function buildPinnedBundleSteps(
+  opts: InstallCommandOptions,
+  pinned: PinnedBundleOptions,
+): InstallStep[] | null {
+  const valid = validatePinnedInputs(pinned);
+  if (!valid) return null;
+  const { sha, file, rawBase } = valid;
+
+  const isCwd = opts.downloadTarget === 'cwd';
+  const archivePath = isCwd ? `./${file}` : `$HOME/.cache/agct/${file}`;
+  const url = `${rawBase}/${file}`;
+
+  const downloadCmd = isCwd
+    ? `curl -fsSL ${url} -o "${archivePath}"`
+    : `mkdir -p "$HOME/.cache/agct" && curl -fsSL ${url} -o "${archivePath}"`;
+
+  const verifyCmd = `printf '%s  %s\\n' "${sha}" "${archivePath}" | sha256sum -c -`;
+
+  const isHome = pinned.layout === 'short-home' || pinned.layout === 'home';
+  const skillMove = opts.withSkill
+    ? ' && ([ ! -f "$HOME/.local/bin/.bundle-meta/SKILL.md" ] || (mkdir -p "$HOME/.agents/skills/cloud-token-tools" && mv "$HOME/.local/bin/.bundle-meta/SKILL.md" "$HOME/.agents/skills/cloud-token-tools/SKILL.md"))'
+    : '';
+  const extractCmd = isHome
+    ? `tar -xzf "${archivePath}" -C ~`
+    : `mkdir -p "$HOME/.local/bin" "$HOME/.local/lib/ai-kit" && tar -xzf "${archivePath}" -C "$HOME/.local/bin" && ([ ! -d "$HOME/.local/bin/.bundle-meta/ai_kit" ] || (rm -rf "$HOME/.local/lib/ai-kit/ai_kit" && mv "$HOME/.local/bin/.bundle-meta/ai_kit" "$HOME/.local/lib/ai-kit/ai_kit"))${skillMove} && rm -rf "$HOME/.local/bin/.bundle-meta"`;
+
+  const cleanupSuffix = opts.useCache ? '' : ` && rm -f "${archivePath}"`;
+  const pathCmd = `export PATH="$HOME/.local/bin:$PATH"${cleanupSuffix}`;
+
+  return [
+    {
+      id: 'download',
+      label: 'Step 1 · ダウンロードのみ（curl）',
+      note: `${file} を取得するだけです（展開・認証・削除は一切含みません）。`,
+      command: downloadCmd,
+    },
+    {
+      id: 'verify',
+      label: 'Step 2 · SHA256 改ざん検証のみ（読み取り専用）',
+      note: '埋め込み済みの64桁ハッシュと完全一致することを確認します。',
+      command: verifyCmd,
+    },
+    {
+      id: 'extract',
+      label: isHome ? 'Step 3 · ホーム直展開のみ（tar）' : 'Step 3 · 展開＆ ai_kit 配置のみ（tar）',
+      note: isHome
+        ? '~/.local/bin・~/.local/lib/ai-kit・agct がそのまま正しい場所へ展開されます。'
+        : '~/.local/bin と ~/.local/lib/ai-kit へ展開します。',
+      command: extractCmd,
+    },
+    {
+      id: 'path',
+      label: opts.useCache ? 'Step 4 · PATH 反映のみ' : 'Step 4 · PATH 反映＆一時アーカイブ削除',
+      note: '現在のシェルで使えるように PATH を通します。GitHub 認証はこの下の独立カードから別途実行してください。',
+      command: pathCmd,
+    },
+  ];
 }
 
 export function buildDockerRunCommand(opts: Pick<InstallCommandOptions, 'mode'>): string {

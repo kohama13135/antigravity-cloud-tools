@@ -14,8 +14,10 @@ import {
   buildDockerRunCommand,
   buildOneLinerCommand,
   buildPinnedBundleCommand,
+  buildPinnedBundleSteps,
   buildSafeStepCommands,
   buildUniversalInstallCommand,
+  STANDALONE_GH_AUTH_COMMANDS,
   type BundleLayout,
   type BundleManifestLayout,
   type DeliveryMode,
@@ -160,8 +162,10 @@ export function InstallBuilder({
   const [compactGhAuth, setCompactGhAuth] = useState(false);
   const [showAdvancedModes, setShowAdvancedModes] = useState(false);
   const [showContainerMode, setShowContainerMode] = useState(false);
+  const [showFallbackSteps, setShowFallbackSteps] = useState(false);
   const [showStepBreakdown, setShowStepBreakdown] = useState(false);
   const [preferPinned, setPreferPinned] = useState(true);
+  const [selectedAuthMethod, setSelectedAuthMethod] = useState<'agctAuth' | 'ghWebLogin' | 'agctTokenFile'>('agctAuth');
   const [manifestRefreshTick, setManifestRefreshTick] = useState(0);
   const [manifestState, setManifestState] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error';
@@ -250,11 +254,8 @@ export function InstallBuilder({
       ? 'safe-steps'
       : deliveryMode;
   const universalCommand = useMemo(
-    () =>
-      buildUniversalInstallCommand(cmdOptions, {
-        includeGhAuth: compactGhAuth,
-      }),
-    [cmdOptions, compactGhAuth],
+    () => buildUniversalInstallCommand(cmdOptions, { includeGhAuth: false }),
+    [cmdOptions],
   );
   const manifestTier = mode === 'ai-studio' ? 'slim' : mode === 'only' ? 'full' : mode;
   useEffect(() => {
@@ -309,12 +310,26 @@ export function InstallBuilder({
       sha256: manifestState.sha256,
       layout: manifestState.layout,
       bundleBaseUrl: manifestState.bundleBase || undefined,
-      includeGhAuth: compactGhAuth,
+      includeGhAuth: false,
     });
-  }, [cmdOptions, compactGhAuth, manifestState, manifestTier]);
+  }, [cmdOptions, manifestState, manifestTier]);
+
+  const fallbackAtomicSteps = useMemo(() => {
+    if (manifestState.status === 'ready' && manifestState.tier === manifestTier) {
+      const steps = buildPinnedBundleSteps(cmdOptions, {
+        bundleFile: manifestState.bundleFile,
+        sha256: manifestState.sha256,
+        layout: manifestState.layout,
+        bundleBaseUrl: manifestState.bundleBase || undefined,
+      });
+      if (steps) return steps;
+    }
+    return buildBundleDirectSteps(cmdOptions, { layout: 'home' }).filter((s) => s.id !== 'gh-auth');
+  }, [cmdOptions, manifestState, manifestTier]);
 
   const showingPinned = preferPinned && Boolean(pinnedCommand);
   const displayedUniversalCommand = showingPinned && pinnedCommand ? pinnedCommand : universalCommand;
+  const authCommand = STANDALONE_GH_AUTH_COMMANDS[selectedAuthMethod];
   const dockerRunCommand = useMemo(() => buildDockerRunCommand({ mode }), [mode]);
   const devcontainerSnippet = useMemo(
     () =>
@@ -794,17 +809,18 @@ export function InstallBuilder({
 
         {platform === 'linux' && effectiveDeliveryMode === 'universal' ? (
           <div className="space-y-3">
+            {/* Card A: Auth-free policy-safe shortest 1-liner */}
             <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">
               <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 text-xs">
                 <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
                   <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>
                     {showingPinned
-                      ? `これ1本・最短ハッシュ固定版（${displayedUniversalCommand.length}文字 · SHA256検証）`
-                      : `これ1本で完結（${displayedUniversalCommand.length}文字 · 自動判定・最新時スキップ）`}
+                      ? `① ツール導入（認証抜き・最短 ${displayedUniversalCommand.length}文字 · SHA256固定）`
+                      : `① ツール導入（認証抜き・${displayedUniversalCommand.length}文字 · 自動判定）`}
                   </span>
                 </span>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   {pinnedCommand && (
                     <button
                       type="button"
@@ -827,15 +843,6 @@ export function InstallBuilder({
                     />
                     <span>{manifestState.status === 'loading' ? '取得中' : 'SHA更新'}</span>
                   </button>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap">
-                    <input
-                      type="checkbox"
-                      checked={compactGhAuth}
-                      onChange={(e) => setCompactGhAuth(e.target.checked)}
-                      className="rounded border-slate-600 bg-slate-800 text-teal-600 focus:ring-teal-500"
-                    />
-                    <span>GitHub認証も含める</span>
-                  </label>
                   <button
                     type="button"
                     onClick={() => handleCopyStep('universal', displayedUniversalCommand)}
@@ -846,7 +853,7 @@ export function InstallBuilder({
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
-                    {copiedStep === 'universal' ? 'Copied' : 'Copy 1-line'}
+                    {copiedStep === 'universal' ? 'Copied' : 'Copy 導入1行'}
                   </button>
                 </div>
               </div>
@@ -855,12 +862,109 @@ export function InstallBuilder({
               </pre>
               <div className="px-4 py-2 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
                 {showingPinned
-                  ? `取得元: ${manifestState.bundleFile}（sha256: ${manifestState.sha256.slice(0, 12)}…）。SHA256SUMS取得・awk解析なし1往復で検証展開します（${manifestState.layout === 'legacy' ? 'Home直展開バンドル公開後は自動でさらに短縮されます' : '後処理ゼロのHome直展開'}）。`
-                  : '使い分け不要：現行バンドルで今すぐ動き、Home直展開バンドル公開後は自動で切り替わります。2回目以降はSHA256一致で即スキップし、厳格なLinux実行ポリシーも通過します。'}
+                  ? `取得元: ${manifestState.bundleFile}（sha256: ${manifestState.sha256.slice(0, 12)}…）。認証・env -u・ヒアストリング（<<<）を完全分離し、標準パイプ＋SHA256検証のみで導入します。`
+                  : '認証・env -u・ヒアストリング（<<<）を含まないため厳格な実行ポリシーを通過しやすく、新旧バンドルも自動判定します。'}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Card B: Policy-safe atomic step breakdown toggle */}
+            <div className="border border-slate-200 bg-white rounded-md overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowFallbackSteps((v) => !v)}
+                className="w-full flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs hover:bg-slate-50 transition-colors"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                  {showFallbackSteps ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                  )}
+                  <span>1行で弾かれた場合のステップ分割（1コマンド1役割・全{fallbackAtomicSteps.length}ステップ）</span>
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  {showFallbackSteps ? '閉じる' : '開いて切り分け'}
+                </span>
+              </button>
+              {showFallbackSteps && (
+                <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-slate-100 bg-slate-50/70">
+                  <p className="text-[11px] text-slate-600">
+                    ダウンロード・検証・展開・後片付けを単一コマンドに分けてあるため、どの操作が拒否されたかすぐ特定できます。
+                  </p>
+                  {fallbackAtomicSteps.map((step) => (
+                    <div key={step.id} className="rounded bg-slate-900 text-slate-100 overflow-hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800 text-[11px]">
+                        <span className="font-medium text-slate-200">{step.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyStep(`fb-${step.id}`, step.command)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          {copiedStep === `fb-${step.id}` ? (
+                            <Check className="w-3 h-3 text-teal-400" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          {copiedStep === `fb-${step.id}` ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                      <pre className="px-3 py-2 text-xs font-mono overflow-x-auto">{step.command}</pre>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Card C: Completely separate optional GitHub auth card */}
+            <div className="border border-slate-200 bg-slate-50 rounded-md p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-semibold text-slate-900">
+                    ② GitHub 認証（任意・導入とは必ず別実行）
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    プライベートリポジトリの clone/push が必要なときだけ、ツール導入のあとに単独で実行します。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 p-0.5 bg-slate-200/70 rounded">
+                  {[
+                    { id: 'agctAuth' as const, label: 'agct auth（推奨）' },
+                    { id: 'ghWebLogin' as const, label: 'gh 単体ログイン' },
+                    { id: 'agctTokenFile' as const, label: 'PAT ファイル' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSelectedAuthMethod(opt.id)}
+                      className={`px-2 py-1 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                        selectedAuthMethod === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
+                <span className="overflow-x-auto">{authCommand}</span>
+                <button
+                  type="button"
+                  onClick={() => handleCopyStep('separate-gh-auth', authCommand)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-sans font-medium whitespace-nowrap shrink-0"
+                >
+                  {copiedStep === 'separate-gh-auth' ? (
+                    <Check className="w-3 h-3 text-teal-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  {copiedStep === 'separate-gh-auth' ? 'Copied' : 'Copy 認証'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <div className="flex flex-wrap items-center gap-4">
                 <button
                   type="button"
@@ -884,16 +988,12 @@ export function InstallBuilder({
                   ) : (
                     <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
-                  <span>
-                    {showAdvancedModes
-                      ? '詳細オプションを閉じる'
-                      : '詳細オプション・別方式'}
-                  </span>
+                  <span>{showAdvancedModes ? '詳細オプションを閉じる' : '詳細オプション・別方式'}</span>
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                <span>導入後（Homeバンドル時）:</span>
-                {['agct update', 'agct auth', 'agct doctor'].map((c) => (
+                <span>導入後:</span>
+                {['agct update', 'agct doctor'].map((c) => (
                   <button
                     key={c}
                     type="button"

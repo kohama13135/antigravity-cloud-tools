@@ -3121,6 +3121,51 @@ test('buildPinnedBundleCommand generates ultra-short verified commands for short
     // Docker helper maps ai-studio -> slim
     assert.match(buildDockerRunCommand({ mode: 'ai-studio' }), /ghcr\.io\/kohama13135\/antigravity-cloud-tools:slim$/);
     assert.match(buildDockerRunCommand({ mode: 'full' }), /ghcr\.io\/kohama13135\/antigravity-cloud-tools:full$/);
+
+    // Policy-safe constraints: default install commands contain no gh auth, no env -u, no <<<
+    const { buildPinnedBundleSteps, buildUniversalInstallCommand } = await import('./installCommands.ts');
+    const univDefault = buildUniversalInstallCommand(baseOpts);
+    for (const c of [prodShort, shortCmd, legCmd, univDefault]) {
+      assert.doesNotMatch(c, /<<</, 'install commands must avoid bash here-strings');
+      assert.doesNotMatch(c, /gh auth/, 'default install commands must keep gh auth separate');
+      assert.doesNotMatch(c, /env -u/, 'default install commands must not unset auth env vars');
+    }
+
+    // Atomic fallback steps run cleanly one by one and fail closed on bad hash
+    const stepHome = path.join(tmpRoot, 'step-home');
+    fs.mkdirSync(stepHome, { recursive: true });
+    tamper = false;
+    const steps = buildPinnedBundleSteps(baseOpts, {
+      bundleFile: 'full.tgz',
+      sha256: shortHomeSha,
+      layout: 'short-home',
+      bundleBaseUrl: srv.baseUrl,
+    });
+    assert.ok(steps);
+    assert.equal(steps.length, 4);
+    for (const s of steps) {
+      assert.equal(/[\r\n]/.test(s.command), false);
+      assert.doesNotMatch(s.command, /<<</);
+      assert.doesNotMatch(s.command, /gh auth/);
+      assert.doesNotMatch(s.command, /env -u/);
+    }
+    const runStep = (cmd: string) =>
+      new Promise<string>((resolve, reject) => {
+        execFile(
+          'bash',
+          ['-c', cmd],
+          { cwd: cwdDir, env: { ...process.env, HOME: stepHome }, encoding: 'utf8', timeout: 10000 },
+          (err, stdout, stderr) => {
+            if (err) reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+            else resolve(stdout);
+          },
+        );
+      });
+    for (const s of steps) {
+      await runStep(s.command);
+    }
+    assert.equal(fs.existsSync(path.join(stepHome, '.local', 'bin', 'pin-cli')), true);
+    assert.equal(fs.existsSync(path.join(stepHome, '.cache', 'agct', 'full.tgz')), false);
   } finally {
     await srv.close();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
