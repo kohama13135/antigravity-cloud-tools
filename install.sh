@@ -28,6 +28,7 @@ set -euo pipefail
 #   NO_LINK          Set to 1 to skip symlinking commands into Android $PREFIX/bin
 #   NO_GH_LOGIN      Set to 1 to skip GitHub browser auth check/login after --full install
 #   GH_LOGIN         Set to 1 to run GitHub browser auth check/login regardless of install mode
+#   RANGE_JOBS       Parallel HTTP Range chunks for prebuilt bundles (default: 6; set 1 to disable)
 
 REPO="kohama13135/antigravity-cloud-tools"
 REF="${REF:-main}"
@@ -44,6 +45,12 @@ NO_NPM="${NO_NPM:-0}"
 NO_LINK="${NO_LINK:-0}"
 NO_GH_LOGIN="${NO_GH_LOGIN:-0}"
 FORCE_GH_LOGIN="${GH_LOGIN:-0}"
+RANGE_JOBS="${RANGE_JOBS:-6}"
+case "$RANGE_JOBS" in
+  ''|*[!0-9]*) RANGE_JOBS=6 ;;
+  0) RANGE_JOBS=1 ;;
+esac
+[ "$RANGE_JOBS" -gt 16 ] && RANGE_JOBS=16
 ORIG_PATH="${PATH}"
 MODE="core"
 USE_BUNDLE=1
@@ -173,7 +180,25 @@ check_python
 
 # Probe optional host utilities once up front
 HAS_ZSTD=0
-command -v zstd >/dev/null 2>&1 && HAS_ZSTD=1
+ZSTD_BIN=""
+ZSTD_MT_FLAG=""
+if command -v zstd >/dev/null 2>&1; then
+  HAS_ZSTD=1
+  ZSTD_BIN="$(command -v zstd)"
+  if "$ZSTD_BIN" -d -T0 -q -c /dev/null >/dev/null 2>&1; then
+    ZSTD_MT_FLAG="-T0"
+  fi
+fi
+HAS_PY_ZSTD=0
+if [ "$HAS_PYTHON" -eq 1 ] && "$PYTHON_BIN" -c 'import compression.zstd' >/dev/null 2>&1; then
+  HAS_PY_ZSTD=1
+fi
+HAS_OUCH=0
+OUCH_BIN=""
+if command -v ouch >/dev/null 2>&1; then
+  HAS_OUCH=1
+  OUCH_BIN="$(command -v ouch)"
+fi
 HAS_PIGZ=0
 command -v pigz >/dev/null 2>&1 && HAS_PIGZ=1
 HAS_JQ=0
@@ -184,6 +209,10 @@ HAS_SHA256SUM=0
 command -v sha256sum >/dev/null 2>&1 && HAS_SHA256SUM=1
 HAS_TEE=0
 command -v tee >/dev/null 2>&1 && HAS_TEE=1
+HAS_MV_T=0
+if mv --version 2>/dev/null | grep -qi 'GNU coreutils'; then
+  HAS_MV_T=1
+fi
 
 HAS_GH_AUTH=0
 GH_AUTH_CHECKED=0
@@ -996,11 +1025,55 @@ fetch_head_noredir() {
   curl "${args[@]}" "$@"
 }
 
+# Batched move of non-hidden directory contents (1 fork via GNU mv -t, portable loop fallback)
+move_dir_contents_fast() {
+  local src_dir="$1" dest_dir="$2"
+  local -a items=()
+  local item
+  for item in "${src_dir}"/*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    items+=("$item")
+  done
+  [ "${#items[@]}" -gt 0 ] || return 0
+  if [ "$HAS_MV_T" -eq 1 ]; then
+    mv -f -t "$dest_dir" "${items[@]}"
+  else
+    for item in "${items[@]}"; do
+      mv -f "$item" "${dest_dir}/"
+    done
+  fi
+}
+
+zstd_decompress_stdout() {
+  if [ "$HAS_ZSTD" -eq 1 ] && [ -n "$ZSTD_BIN" ]; then
+    if [ -n "$ZSTD_MT_FLAG" ]; then
+      "$ZSTD_BIN" -d "$ZSTD_MT_FLAG" -q -c
+    else
+      "$ZSTD_BIN" -d -q -c
+    fi
+  elif [ "$HAS_PY_ZSTD" -eq 1 ]; then
+    "$PYTHON_BIN" -c '
+import sys
+from compression import zstd
+out = sys.stdout.buffer
+with zstd.open(sys.stdin.buffer, "rb") as src:
+    while True:
+        chunk = src.read(1048576)
+        if not chunk:
+            break
+        out.write(chunk)
+out.flush()
+'
+  else
+    return 1
+  fi
+}
+
 extract_tar_stream() {
   local ext="$1" dest="$2"
   case "$ext" in
     tar.zst)
-      zstd -d -q | tar -xf - -C "$dest"
+      zstd_decompress_stdout | tar -xf - -C "$dest"
       ;;
     tar.gz|tgz)
       if [ "$HAS_PIGZ" -eq 1 ]; then
@@ -1023,6 +1096,31 @@ extract_tar_stream_drain() {
   local ext="$1" dest="$2"
   extract_tar_stream "$ext" "$dest" || return $?
   cat >/dev/null 2>&1 || true
+}
+
+# Extract a local .tar.zst file using ouch (used only when zstd/pyzstd are unavailable)
+extract_tar_zst_via_ouch() {
+  local archive="$1" dest="$2"
+  [ "$HAS_OUCH" -eq 1 ] && [ -n "$OUCH_BIN" ] || return 1
+  "$OUCH_BIN" decompress --yes --dir "$dest" "$archive" >/dev/null 2>&1 || return 1
+  local archive_stem
+  archive_stem="$(basename "$archive")"
+  archive_stem="${archive_stem%.tar.zst}"
+  if [ -n "$archive_stem" ] && [ -d "${dest}/${archive_stem}" ] && [ ! -e "${dest}/.bundle-meta" ]; then
+    move_dir_contents_fast "${dest}/${archive_stem}" "$dest"
+    if [ -d "${dest}/${archive_stem}/.bundle-meta" ]; then
+      mv -f "${dest}/${archive_stem}/.bundle-meta" "${dest}/.bundle-meta"
+    fi
+    rmdir "${dest}/${archive_stem}" 2>/dev/null || true
+  fi
+  # Verify extraction produced at least one file/entry inside dest
+  local entry
+  for entry in "${dest}"/* "${dest}"/.bundle-meta; do
+    if [ -e "$entry" ] || [ -L "$entry" ]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 mkdir -p "$BIN_DIR" "$LIB_DIR"
@@ -1196,12 +1294,9 @@ fetch_custom_helpers_into() {
 }
 
 commit_staged_custom() {
-  local stage_root="$1" f
+  local stage_root="$1"
   if [ -d "${stage_root}/bin" ]; then
-    for f in "${stage_root}/bin/"*; do
-      [ -e "$f" ] || [ -L "$f" ] || continue
-      mv -f "$f" "${BIN_DIR}/"
-    done
+    move_dir_contents_fast "${stage_root}/bin" "$BIN_DIR"
   fi
   if [ -d "${stage_root}/lib/ai_kit" ]; then
     rm -rf "${LIB_DIR}/ai_kit"
@@ -1802,6 +1897,172 @@ install_android_platform_tools() {
   fi
 }
 
+# Bootstrap zstd (from bundles-latest with SHA256 check) or ouch (in --full mode) before picking bundle format
+# so missing host zstd does not force a +107MB .tar.gz fallback.
+bootstrap_zstd_decoder() {
+  if [ "$HAS_ZSTD" -eq 1 ] || [ "$HAS_PY_ZSTD" -eq 1 ]; then
+    return 0
+  fi
+
+  # 1. Try optional zstd binary published in bundles-latest (must pass SHA256 when verification is enabled)
+  local zstd_asset="zstd-${PLATFORM_LABEL}"
+  local zstd_cand="${TMP_DIR}/bootstrap_zstd"
+  if fetch_optional "${BUNDLE_BASE}/${zstd_asset}" -o "$zstd_cand" 2>/dev/null && [ -s "$zstd_cand" ]; then
+    local zstd_ok=1
+    if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
+      if [ -n "${SUMS_PID:-}" ]; then
+        wait "$SUMS_PID" 2>/dev/null || true
+        SUMS_PID=""
+      fi
+      local exp_zstd act_zstd
+      exp_zstd="$(lookup_expected_sha256 "$SUMS_FILE" "$zstd_asset" || true)"
+      act_zstd="$(sha256sum "$zstd_cand" 2>/dev/null | awk '{print tolower($1)}' || true)"
+      if [ -z "$exp_zstd" ] || [ "$act_zstd" != "$exp_zstd" ]; then
+        zstd_ok=0
+      fi
+    fi
+    if [ "$zstd_ok" -eq 1 ]; then
+      chmod +x "$zstd_cand"
+      if bin_exec_ok "$zstd_cand"; then
+        ZSTD_BIN="$zstd_cand"
+        HAS_ZSTD=1
+        if "$ZSTD_BIN" -d -T0 -q -c /dev/null >/dev/null 2>&1; then
+          ZSTD_MT_FLAG="-T0"
+        fi
+        return 0
+      fi
+    fi
+    rm -f "$zstd_cand"
+  else
+    rm -f "$zstd_cand"
+  fi
+
+  # 2. Reuse host ouch if present (file-based .tar.zst extraction)
+  if [ "$HAS_OUCH" -eq 1 ] && [ -n "$OUCH_BIN" ]; then
+    return 0
+  fi
+
+  # 3. In --full mode, bootstrap ouch early (already part of --full, tiny musl static binary)
+  if [ "$MODE" = "full" ] && [ "$RANGE_JOBS" -gt 1 ]; then
+    local ouch_pattern=""
+    case "$ARCH_NORM" in
+      x86_64)  ouch_pattern='ouch-x86_64-unknown-linux-musl\.tar\.gz$' ;;
+      aarch64) ouch_pattern='ouch-aarch64-unknown-linux-musl\.tar\.gz$' ;;
+    esac
+    if [ -n "$ouch_pattern" ]; then
+      local ouch_url=""
+      ouch_url="$(gh_latest_url "ouch-org/ouch" "$ouch_pattern" 2>/dev/null || true)"
+      if [ -n "$ouch_url" ]; then
+        local ouch_work="${TMP_DIR}/bootstrap_ouch"
+        rm -rf "$ouch_work"
+        mkdir -p "$ouch_work"
+        if fetch_optional "$ouch_url" 2>/dev/null | extract_tar_stream tar.gz "$ouch_work" 2>/dev/null; then
+          local ouch_found=""
+          ouch_found="$(find "$ouch_work" -type f -name "ouch" | head -n 1 || true)"
+          if [ -n "$ouch_found" ]; then
+            chmod +x "$ouch_found"
+            if bin_exec_ok "$ouch_found"; then
+              OUCH_BIN="$ouch_found"
+              HAS_OUCH=1
+              return 0
+            fi
+          fi
+        fi
+        rm -rf "$ouch_work"
+      fi
+    fi
+  fi
+
+  return 1
+}
+
+# Resolve redirects once and probe Accept-Ranges: bytes + Content-Length for parallel Range download.
+# Prints "<total_bytes>\t<effective_url>" on stdout when Range parallel download is usable.
+probe_range_download() {
+  local url="$1" min_bytes="${2:-16777216}"
+  local hdrs="${TMP_DIR}/range_probe.hdrs"
+  local eff_url=""
+  local -a args=(-fsSLI --retry 2 --retry-delay 1 --retry-connrefused --connect-timeout 10 -D "$hdrs" -o /dev/null -w '%{url_effective}')
+  if [ -n "${CURL_USER_AGENT:-}" ]; then
+    args+=(-A "$CURL_USER_AGENT")
+  fi
+  eff_url="$(curl "${args[@]}" "$url" 2>/dev/null || true)"
+  [ -n "$eff_url" ] && [ -s "$hdrs" ] || { rm -f "$hdrs"; return 1; }
+
+  local parsed
+  parsed="$(tr -d '\r' < "$hdrs" | awk '
+    /^HTTP\// { status = $2; cl = ""; ar = "" ; next }
+    tolower($1) == "content-length:" { cl = $2 }
+    tolower($1) == "accept-ranges:"  { ar = tolower($2) }
+    END { if (status == 200 && ar == "bytes" && cl ~ /^[0-9]+$/) print cl }
+  ')"
+  rm -f "$hdrs"
+
+  case "$parsed" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  if [ "$parsed" -lt "$min_bytes" ]; then
+    return 1
+  fi
+  printf '%s\t%s\n' "$parsed" "$eff_url"
+}
+
+# Download a URL in parallel byte-range chunks into parts_dir.
+# Outputs the ordered list of part paths (one per line) on stdout on success.
+range_download_parts() {
+  local eff_url="$1" total_bytes="$2" jobs="$3" parts_dir="$4"
+  rm -rf "$parts_dir"
+  mkdir -p "$parts_dir"
+
+  local chunk=$(( (total_bytes + jobs - 1) / jobs ))
+  local -a pids=() parts=() expected_sizes=()
+  local i=0 start end part_file
+
+  while [ "$i" -lt "$jobs" ]; do
+    start=$(( i * chunk ))
+    [ "$start" -lt "$total_bytes" ] || break
+    end=$(( start + chunk - 1 ))
+    [ "$end" -ge "$total_bytes" ] && end=$(( total_bytes - 1 ))
+    part_file="$(printf '%s/part.%02d' "$parts_dir" "$i")"
+    parts+=("$part_file")
+    expected_sizes+=("$(( end - start + 1 ))")
+    (
+      local -a cargs=(-fsSL --retry 3 --retry-delay 1 --retry-connrefused --connect-timeout 10 -r "${start}-${end}" -o "$part_file")
+      if [ -n "${CURL_USER_AGENT:-}" ]; then
+        cargs+=(-A "$CURL_USER_AGENT")
+      fi
+      curl "${cargs[@]}" "$eff_url" 2>/dev/null
+    ) &
+    pids+=($!)
+    i=$(( i + 1 ))
+  done
+
+  local failed=0 idx=0 actual_size
+  for idx in "${!pids[@]}"; do
+    if ! wait "${pids[$idx]}" 2>/dev/null; then
+      failed=1
+    fi
+  done
+  if [ "$failed" -eq 0 ]; then
+    for idx in "${!parts[@]}"; do
+      if [ ! -f "${parts[$idx]}" ]; then
+        failed=1
+        break
+      fi
+      actual_size="$(wc -c < "${parts[$idx]}" | tr -d '[:space:]')"
+      if [ "$actual_size" != "${expected_sizes[$idx]}" ]; then
+        failed=1
+        break
+      fi
+    done
+  fi
+  if [ "$failed" -ne 0 ]; then
+    rm -rf "$parts_dir"
+    return 1
+  fi
+  printf '%s\n' "${parts[@]}"
+}
+
 # Single-pass streaming bundle download + concurrent SHA256 calculation into atomic staging dir
 stream_and_extract_verified() {
   local url="$1" ext="$2" dest="$3" hash_out="$4"
@@ -1859,18 +2120,152 @@ finalize_bundle_dir() {
   ensure_dir_executables "$src_dir"
 
   if [ "$is_staged" -eq 1 ]; then
-    local item
-    for item in "${src_dir}"/*; do
-      [ -e "$item" ] || [ -L "$item" ] || continue
-      mv -f "$item" "${BIN_DIR}/"
-    done
+    move_dir_contents_fast "$src_dir" "$BIN_DIR"
     rm -rf "$src_dir"
     STAGING_DIR=""
   fi
 }
 
+# TypeScript / Node CLI tools (user-prefix on Linux to avoid global /usr/local EACCES in AI Studio & sandboxes)
+# Supports early background launch with isolated log/skipped/warn files so npm latency hides behind bundle download.
+NPM_PID=""
+NPM_STARTED=0
+NPM_TARGETS=()
+NPM_PKGS=()
+NPM_LOG="${TMP_DIR}/npm_install.log"
+NPM_WARN_LOG="${TMP_DIR}/npm_warn.log"
+NPM_SKIPPED_FILE="${TMP_DIR}/npm_skipped_tools"
+
+plan_npm_cli_tools() {
+  NPM_PKGS=()
+  NPM_TARGETS=()
+  local cmds=("tsc" "tsx" "eslint") cmd pkg
+  for cmd in "${cmds[@]}"; do
+    should_install "$cmd" "full" || continue
+    if cmd_already_installed "$cmd"; then
+      [ "$SYNC_UPDATE" -eq 1 ] && : > "${STATUS_DIR}/uptodate/${cmd}"
+      continue
+    fi
+    case "$cmd" in
+      tsc)    pkg="typescript" ;;
+      tsx)    pkg="tsx" ;;
+      eslint) pkg="eslint" ;;
+      *)      continue ;;
+    esac
+    NPM_PKGS+=("$pkg")
+    NPM_TARGETS+=("$cmd")
+  done
+}
+
+run_npm_cli_install() {
+  local npm_prefix=""
+  local -a npm_args=(install -g)
+  if [ "$IS_ANDROID" -eq 0 ]; then
+    if [ "$BIN_DIR" != "${BIN_DIR%/bin}" ]; then
+      npm_prefix="${BIN_DIR%/bin}"
+    else
+      npm_prefix="${HOME}/.local"
+    fi
+    mkdir -p "$npm_prefix"
+    npm_args+=(--prefix "$npm_prefix")
+  fi
+  npm_args+=(--no-audit --no-fund --prefer-offline "${NPM_PKGS[@]}")
+
+  if [ -n "$npm_prefix" ]; then
+    printf 'INFO: installing Node/TypeScript CLIs into %s: %s\n' "$npm_prefix" "${NPM_PKGS[*]}" >> "$NPM_WARN_LOG"
+  else
+    printf 'INFO: installing Node/TypeScript CLIs via npm: %s\n' "${NPM_PKGS[*]}" >> "$NPM_WARN_LOG"
+  fi
+  if npm "${npm_args[@]}" >"$NPM_LOG" 2>&1; then
+    if [ "$IS_ANDROID" -eq 1 ] && command -v agy-fix-paths >/dev/null 2>&1; then
+      agy-fix-paths >/dev/null 2>&1 || true
+    fi
+    local cmd
+    for cmd in "${NPM_TARGETS[@]}"; do
+      if [ -x "${BIN_DIR}/${cmd}" ] || command -v "$cmd" >/dev/null 2>&1; then
+        : > "${STATUS_DIR}/added/${cmd}"
+      fi
+    done
+  else
+    local reason=""
+    reason="$(grep -E 'npm (ERR!|error)' "$NPM_LOG" 2>/dev/null | tail -n 1 || true)"
+    [ -z "$reason" ] && reason="$(grep -v '^[[:space:]]*$' "$NPM_LOG" 2>/dev/null | tail -n 1 || true)"
+    if [ -n "$reason" ]; then
+      printf 'WARN: npm install failed (%s): %s\n' "${NPM_PKGS[*]}" "$reason" >> "$NPM_WARN_LOG"
+    else
+      printf 'WARN: npm install failed (%s)\n' "${NPM_PKGS[*]}" >> "$NPM_WARN_LOG"
+    fi
+    local cmd
+    for cmd in "${NPM_TARGETS[@]}"; do
+      printf '%s (npm install failed)\n' "$cmd" >> "$NPM_SKIPPED_FILE"
+    done
+  fi
+}
+
+start_npm_cli_tools_early() {
+  [ "$NPM_STARTED" -eq 0 ] || return 0
+  plan_npm_cli_tools
+  [ "${#NPM_PKGS[@]}" -gt 0 ] || { NPM_STARTED=1; return 0; }
+  if [ "$NO_NPM" -eq 1 ]; then
+    local cmd
+    for cmd in "${NPM_TARGETS[@]}"; do
+      printf '%s (skipped via --no-npm)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
+    done
+    NPM_STARTED=1
+    return 0
+  fi
+  # If npm is not available yet (e.g. Android pkg installing nodejs), defer until after waits
+  if ! command -v npm >/dev/null 2>&1; then
+    return 0
+  fi
+  : > "$NPM_WARN_LOG"
+  : > "$NPM_SKIPPED_FILE"
+  run_npm_cli_install &
+  NPM_PID=$!
+  NPM_STARTED=1
+}
+
+wait_or_run_npm_cli_tools() {
+  if [ -n "$NPM_PID" ]; then
+    wait "$NPM_PID" 2>/dev/null || true
+    NPM_PID=""
+    hash -r
+  elif [ "$NPM_STARTED" -eq 0 ]; then
+    plan_npm_cli_tools
+    if [ "${#NPM_PKGS[@]}" -gt 0 ]; then
+      if [ "$NO_NPM" -eq 1 ]; then
+        local cmd
+        for cmd in "${NPM_TARGETS[@]}"; do
+          printf '%s (skipped via --no-npm)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
+        done
+      elif ! command -v npm >/dev/null 2>&1; then
+        local cmd
+        for cmd in "${NPM_TARGETS[@]}"; do
+          printf '%s (npm not found)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
+        done
+      else
+        : > "$NPM_WARN_LOG"
+        : > "$NPM_SKIPPED_FILE"
+        run_npm_cli_install
+        hash -r
+      fi
+    fi
+    NPM_STARTED=1
+  fi
+
+  if [ -s "$NPM_WARN_LOG" ]; then
+    cat "$NPM_WARN_LOG" >&2
+  fi
+  if [ -s "$NPM_SKIPPED_FILE" ]; then
+    cat "$NPM_SKIPPED_FILE" >> "${TMP_DIR}/skipped_tools"
+  fi
+}
+
+# Launch npm CLI install in background immediately so its network/resolve time hides behind bundle work
+start_npm_cli_tools_early
+
 # Prebuilt bundle fast-path:
-#   - Linux x86_64: always try single-request bundle directly (parallel SHA256SUMS + 1-pass stream/verify/extract)
+#   - Linux x86_64: bootstrap zstd/ouch if missing, fetch SHA256SUMS + Range parallel download .tar.zst
 #   - Linux aarch64 (or Android with --no-pkg): auto-probe SHA256SUMS.txt once; if a matching bundle exists, use it
 BUNDLE_INSTALLED=0
 SUMS_FILE="${TMP_DIR}/SHA256SUMS.txt"
@@ -1897,20 +2292,98 @@ if [ "$USE_BUNDLE" -eq 1 ] && [ "$SYNC_UPDATE" -eq 0 ]; then
 fi
 
 if [ "$USE_BUNDLE" -eq 1 ] && [ "$SYNC_UPDATE" -eq 0 ]; then
-  EXTS=("tar.gz")
-  if [ "$HAS_ZSTD" -eq 1 ]; then
-    EXTS=("tar.zst" "tar.gz")
-  fi
-
   if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ] && [ ! -s "$SUMS_FILE" ]; then
     fetch "${BUNDLE_BASE}/SHA256SUMS.txt" -o "$SUMS_FILE" 2>/dev/null &
     SUMS_PID=$!
   fi
 
+  # Proactively bootstrap zstd/ouch before choosing bundle format so we prefer 420MB .tar.zst over 527MB .tar.gz
+  bootstrap_zstd_decoder || true
+
+  EXTS=("tar.gz")
+  if [ "$HAS_ZSTD" -eq 1 ] || [ "$HAS_PY_ZSTD" -eq 1 ] || [ "$HAS_OUCH" -eq 1 ]; then
+    EXTS=("tar.zst" "tar.gz")
+  fi
+
   for ext in "${EXTS[@]}"; do
     BUNDLE_NAME="${MODE}-${PLATFORM_LABEL}.${ext}"
+    BUNDLE_URL="${BUNDLE_BASE}/${BUNDLE_NAME}"
+    NEED_FILE_FOR_OUCH=0
+    if [ "$ext" = "tar.zst" ] && [ "$HAS_ZSTD" -eq 0 ] && [ "$HAS_PY_ZSTD" -eq 0 ]; then
+      [ "$HAS_OUCH" -eq 1 ] || continue
+      NEED_FILE_FOR_OUCH=1
+    fi
+
+    # 1. Parallel HTTP Range path (default 6 chunks, verifies SHA256 before extraction with zero tee/mkfifo copy)
+    if [ "$RANGE_JOBS" -gt 1 ]; then
+      PROBE_OUT="$(probe_range_download "$BUNDLE_URL" || true)"
+      if [ -n "$PROBE_OUT" ]; then
+        TOTAL_BYTES="${PROBE_OUT%%$'\t'*}"
+        EFF_URL="${PROBE_OUT#*$'\t'}"
+        PARTS_DIR="${TMP_DIR}/bundle_parts_${ext}"
+        PARTS_OUT="$(range_download_parts "$EFF_URL" "$TOTAL_BYTES" "$RANGE_JOBS" "$PARTS_DIR" || true)"
+        if [ -n "$PARTS_OUT" ]; then
+          PARTS_ARR=()
+          while IFS= read -r _pf; do
+            [ -n "$_pf" ] && PARTS_ARR+=("$_pf")
+          done <<< "$PARTS_OUT"
+
+          VERIFY_OK=1
+          if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
+            if [ -n "$SUMS_PID" ]; then
+              wait "$SUMS_PID" 2>/dev/null || true
+              SUMS_PID=""
+            fi
+            EXPECTED_SHA="$(lookup_expected_sha256 "$SUMS_FILE" "$BUNDLE_NAME" || true)"
+            if [ -z "$EXPECTED_SHA" ]; then
+              echo "WARN: missing SHA256SUMS entry for ${BUNDLE_NAME}; falling back to upstream downloads" >&2
+              rm -rf "$PARTS_DIR"
+              break
+            fi
+            ACTUAL_SHA="$(cat "${PARTS_ARR[@]}" | sha256sum 2>/dev/null | awk '{print tolower($1)}' || true)"
+            if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+              echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
+              rm -rf "$PARTS_DIR"
+              break
+            fi
+          fi
+
+          if [ "$VERIFY_OK" -eq 1 ]; then
+            STAGING_DIR="$(mktemp -d "${BIN_DIR}/.staging.XXXXXX")"
+            EXTRACTED_OK=0
+            if [ "$NEED_FILE_FOR_OUCH" -eq 1 ]; then
+              OUCH_ARCHIVE="${PARTS_DIR}/bundle.${ext}"
+              if cat "${PARTS_ARR[@]}" > "$OUCH_ARCHIVE"; then
+                rm -f "${PARTS_ARR[@]}"
+                if extract_tar_zst_via_ouch "$OUCH_ARCHIVE" "$STAGING_DIR"; then
+                  EXTRACTED_OK=1
+                fi
+              fi
+            else
+              if cat "${PARTS_ARR[@]}" | extract_tar_stream "$ext" "$STAGING_DIR" 2>/dev/null; then
+                EXTRACTED_OK=1
+              fi
+            fi
+            rm -rf "$PARTS_DIR"
+            if [ "$EXTRACTED_OK" -eq 1 ]; then
+              finalize_bundle_dir "$STAGING_DIR" 1
+              BUNDLE_INSTALLED=1
+              break
+            else
+              rm -rf "$STAGING_DIR"
+              STAGING_DIR=""
+              continue
+            fi
+          fi
+        fi
+      fi
+    fi
+
+    # 2. Single-stream fallback (skip .tar.zst when only file-based ouch is available)
+    [ "$NEED_FILE_FOR_OUCH" -eq 0 ] || continue
+
     if [ "$NO_VERIFY" -eq 1 ] || [ "$HAS_SHA256SUM" -eq 0 ]; then
-      if fetch "${BUNDLE_BASE}/${BUNDLE_NAME}" 2>/dev/null | extract_tar_stream "$ext" "$BIN_DIR" 2>/dev/null; then
+      if fetch "$BUNDLE_URL" 2>/dev/null | extract_tar_stream "$ext" "$BIN_DIR" 2>/dev/null; then
         finalize_bundle_dir "$BIN_DIR" 0
         BUNDLE_INSTALLED=1
         break
@@ -1918,7 +2391,7 @@ if [ "$USE_BUNDLE" -eq 1 ] && [ "$SYNC_UPDATE" -eq 0 ]; then
     else
       STAGING_DIR="$(mktemp -d "${BIN_DIR}/.staging.XXXXXX")"
       HASH_OUT="${TMP_DIR}/bundle_actual.sha256"
-      if stream_and_extract_verified "${BUNDLE_BASE}/${BUNDLE_NAME}" "$ext" "$STAGING_DIR" "$HASH_OUT"; then
+      if stream_and_extract_verified "$BUNDLE_URL" "$ext" "$STAGING_DIR" "$HASH_OUT"; then
         VERIFY_OK=1
         if [ -n "$SUMS_PID" ]; then
           wait "$SUMS_PID" 2>/dev/null || true
@@ -2504,88 +2977,7 @@ for pid in "${PIDS[@]}"; do
   wait "$pid" || true
 done
 
-# TypeScript / Node CLI tools (user-prefix on Linux to avoid global /usr/local EACCES in AI Studio & sandboxes)
-install_npm_cli_tools() {
-  local cmds=("tsc" "tsx" "eslint")
-  local pkgs=()
-  local targets=()
-  local cmd pkg
-  for cmd in "${cmds[@]}"; do
-    should_install "$cmd" "full" || continue
-    if cmd_already_installed "$cmd"; then
-      [ "$SYNC_UPDATE" -eq 1 ] && : > "${STATUS_DIR}/uptodate/${cmd}"
-      continue
-    fi
-    case "$cmd" in
-      tsc)    pkg="typescript" ;;
-      tsx)    pkg="tsx" ;;
-      eslint) pkg="eslint" ;;
-      *)      continue ;;
-    esac
-    pkgs+=("$pkg")
-    targets+=("$cmd")
-  done
-  [ "${#pkgs[@]}" -gt 0 ] || return 0
-
-  if [ "$NO_NPM" -eq 1 ]; then
-    for cmd in "${targets[@]}"; do
-      printf '%s (skipped via --no-npm)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
-    done
-    return 0
-  fi
-
-  if ! command -v npm >/dev/null 2>&1; then
-    for cmd in "${targets[@]}"; do
-      printf '%s (npm not found)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
-    done
-    return 0
-  fi
-
-  local npm_args=(install -g)
-  local npm_prefix=""
-  if [ "$IS_ANDROID" -eq 0 ]; then
-    if [ "$BIN_DIR" != "${BIN_DIR%/bin}" ]; then
-      npm_prefix="${BIN_DIR%/bin}"
-    else
-      npm_prefix="${HOME}/.local"
-    fi
-    mkdir -p "$npm_prefix"
-    npm_args+=(--prefix "$npm_prefix")
-  fi
-  npm_args+=(--no-audit --no-fund --prefer-offline "${pkgs[@]}")
-
-  local npm_log="${TMP_DIR}/npm_install.log"
-  if [ -n "$npm_prefix" ]; then
-    echo "INFO: installing Node/TypeScript CLIs into ${npm_prefix}: ${pkgs[*]}" >&2
-  else
-    echo "INFO: installing Node/TypeScript CLIs via npm: ${pkgs[*]}" >&2
-  fi
-  if npm "${npm_args[@]}" >"$npm_log" 2>&1; then
-    if [ "$IS_ANDROID" -eq 1 ] && command -v agy-fix-paths >/dev/null 2>&1; then
-      agy-fix-paths >/dev/null 2>&1 || true
-    fi
-    hash -r
-    for cmd in "${targets[@]}"; do
-      if command -v "$cmd" >/dev/null 2>&1 || [ -x "${BIN_DIR}/${cmd}" ]; then
-        : > "${STATUS_DIR}/added/${cmd}"
-      fi
-    done
-  else
-    local reason=""
-    reason="$(grep -E 'npm (ERR!|error)' "$npm_log" 2>/dev/null | tail -n 1 || true)"
-    [ -z "$reason" ] && reason="$(grep -v '^[[:space:]]*$' "$npm_log" 2>/dev/null | tail -n 1 || true)"
-    if [ -n "$reason" ]; then
-      echo "WARN: npm install failed (${pkgs[*]}): ${reason}" >&2
-    else
-      echo "WARN: npm install failed (${pkgs[*]})" >&2
-    fi
-    for cmd in "${targets[@]}"; do
-      printf '%s (npm install failed)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
-    done
-  fi
-}
-
-install_npm_cli_tools
+wait_or_run_npm_cli_tools
 
 # Convenience alias: sg -> ast-grep if available
 if [ -x "${BIN_DIR}/ast-grep" ]; then
