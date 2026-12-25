@@ -1514,6 +1514,77 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
   }
 });
 
+test('Node/TypeScript CLIs: --only tsc,tsx,eslint batches npm install -g and passes --check', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-npm-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+  const shimDir = path.join(tmpHome, 'shims');
+  const npmLog = path.join(tmpHome, 'npm_calls.log');
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(shimDir, 'npm'),
+    `#!/usr/bin/env bash
+echo "$*" >> "${npmLog}"
+if [ "$1" = "install" ] && [ "$2" = "-g" ]; then
+  shift 2
+  for p in "$@"; do
+    cmd="$p"
+    [ "$p" = "typescript" ] && cmd="tsc"
+    printf '#!/usr/bin/env bash\\necho "%s mock-1.0.0"\\n' "$cmd" > "${binDir}/$cmd"
+    chmod +x "${binDir}/$cmd"
+  done
+fi
+`,
+    { mode: 0o755 },
+  );
+
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end('\n');
+    },
+  });
+
+  try {
+    const res = await runInstall(['--only', 'tsc,tsx,eslint', '--force'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    const npmCalls = fs.readFileSync(npmLog, 'utf8').trim().split('\n').filter(Boolean);
+    assert.equal(npmCalls.length, 1, `Expected 1 batched npm call, got ${npmCalls.length}`);
+    assert.equal(npmCalls[0], 'install -g typescript tsx eslint');
+
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    for (const cmd of ['tsc', 'tsx', 'eslint']) {
+      assert.match(checkRes.stdout, new RegExp(`OK\\t${cmd}\\s+`));
+    }
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
 
 
 

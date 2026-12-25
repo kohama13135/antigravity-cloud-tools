@@ -373,6 +373,33 @@ export const TOOL_CATALOG: CatalogTool[] = [
     isNew: true,
   },
   {
+    cmd: 'tsc',
+    tier: 'full',
+    category: 'git-repo',
+    purpose: 'TypeScript公式コンパイラ（node_modules無しでも単体で型チェック tsc --noEmit）',
+    linuxSource: 'npm -g typescript',
+    androidSource: 'npm -g typescript',
+    isNew: true,
+  },
+  {
+    cmd: 'tsx',
+    tier: 'full',
+    category: 'git-repo',
+    purpose: 'TypeScript（enum含む）をトランスパイル不要で即実行・node:testローダーとして利用',
+    linuxSource: 'npm -g tsx',
+    androidSource: 'npm -g tsx',
+    isNew: true,
+  },
+  {
+    cmd: 'eslint',
+    tier: 'full',
+    category: 'git-repo',
+    purpose: 'JS/TS定番リンター（eslint.config.* 対応の静的解析・品質ゲート）',
+    linuxSource: 'npm -g eslint',
+    androidSource: 'npm -g eslint',
+    isNew: true,
+  },
+  {
     cmd: 'actionlint',
     tier: 'full',
     category: 'git-repo',
@@ -867,7 +894,7 @@ export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   },
   {
     label: 'CI・品質ゲート (Web/PWA)',
-    tools: ['biome', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'taplo'],
+    tools: ['biome', 'tsc', 'tsx', 'eslint', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'taplo'],
   },
   {
     label: 'ディスク & システム監視',

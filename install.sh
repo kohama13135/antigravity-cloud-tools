@@ -526,7 +526,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     echo "INSTALLED_MODE=$(tr -d '[:space:]' < "${BIN_DIR}/.installed-mode")"
   fi
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq just tokei eza mdq htmlq difft ast-grep sg ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch gron fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks git-cliff kondo dust duf gdu btm procs fzf zoxide watchexec tldr direnv gum age age-keygen sops jwt step mkcert hexyl pastel grex taplo dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip biome actionlint zizmor osv-scanner typos scc resvg oxipng; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq just tokei eza mdq htmlq difft ast-grep sg ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch gron fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks git-cliff kondo dust duf gdu btm procs fzf zoxide watchexec tldr direnv gum age age-keygen sops jwt step mkcert hexyl pastel grex taplo dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip biome actionlint zizmor osv-scanner typos scc resvg oxipng tsc tsx eslint; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
@@ -554,7 +554,7 @@ TIER_TOOL_SPECS=(
   "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
   "core:sd" "core:yq" "core:jq" "core:xq" "core:just" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
   "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:fastboot" "android-dev:aapt2" "android-dev:apksigner" "android-dev:sqlite3" "android-dev:ktlint" "android-dev:bundletool" "android-dev:apktool" "android-dev:jadx" "android-dev:uber-apk-signer"
-  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dust" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:direnv" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip" "full:biome" "full:actionlint" "full:zizmor" "full:osv-scanner" "full:typos" "full:scc" "full:resvg" "full:oxipng"
+  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dust" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:direnv" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:taplo" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip" "full:biome" "full:actionlint" "full:zizmor" "full:osv-scanner" "full:typos" "full:scc" "full:resvg" "full:oxipng" "full:tsc" "full:tsx" "full:eslint"
 )
 
 collect_missing_tools() {
@@ -2144,6 +2144,57 @@ fi
 for pid in "${PIDS[@]}"; do
   wait "$pid" || true
 done
+
+# TypeScript / Node CLI tools (installed via batched global npm when available)
+install_npm_cli_tools() {
+  local cmds=("tsc" "tsx" "eslint")
+  local pkgs=()
+  local targets=()
+  local cmd pkg
+  for cmd in "${cmds[@]}"; do
+    should_install "$cmd" "full" || continue
+    if cmd_already_installed "$cmd"; then
+      [ "$SYNC_UPDATE" -eq 1 ] && : > "${STATUS_DIR}/uptodate/${cmd}"
+      continue
+    fi
+    case "$cmd" in
+      tsc)    pkg="typescript" ;;
+      tsx)    pkg="tsx" ;;
+      eslint) pkg="eslint" ;;
+      *)      continue ;;
+    esac
+    pkgs+=("$pkg")
+    targets+=("$cmd")
+  done
+  [ "${#pkgs[@]}" -gt 0 ] || return 0
+
+  if ! command -v npm >/dev/null 2>&1; then
+    for cmd in "${targets[@]}"; do
+      printf '%s (npm not found)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
+    done
+    return 0
+  fi
+
+  echo "INFO: installing Node/TypeScript CLIs via npm: ${pkgs[*]}" >&2
+  if npm install -g "${pkgs[@]}" >/dev/null 2>&1; then
+    if [ "$IS_ANDROID" -eq 1 ] && command -v agy-fix-paths >/dev/null 2>&1; then
+      agy-fix-paths >/dev/null 2>&1 || true
+    fi
+    hash -r
+    for cmd in "${targets[@]}"; do
+      if command -v "$cmd" >/dev/null 2>&1; then
+        : > "${STATUS_DIR}/added/${cmd}"
+      fi
+    done
+  else
+    echo "WARN: npm install -g ${pkgs[*]} failed" >&2
+    for cmd in "${targets[@]}"; do
+      printf '%s (npm install failed)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
+    done
+  fi
+}
+
+install_npm_cli_tools
 
 # Convenience alias: sg -> ast-grep if available
 if [ -x "${BIN_DIR}/ast-grep" ]; then
