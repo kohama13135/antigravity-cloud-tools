@@ -9,7 +9,7 @@ set -euo pipefail
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --android-dev
-#   bash install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--force] [--with-skill] [--no-rc] [--ref <branch|tag>]
+#   bash install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>]
 #   bash install.sh --only rg,fd,adb,xq,jq,ktlint
 #   bash install.sh --check
 # Optional env vars:
@@ -25,6 +25,8 @@ set -euo pipefail
 #   NO_RC            Set to 1 to skip editing shell startup files
 #   NO_PKG           Set to 1 to skip Termux/Android pkg installs
 #   NO_LINK          Set to 1 to skip symlinking commands into Android $PREFIX/bin
+#   NO_GH_LOGIN      Set to 1 to skip GitHub browser auth check/login after --full install
+#   GH_LOGIN         Set to 1 to run GitHub browser auth check/login regardless of install mode
 
 REPO="kohama13135/antigravity-cloud-tools"
 REF="${REF:-main}"
@@ -38,6 +40,8 @@ SKILL_DIR="${SKILL_DIR:-${HOME}/.agents/skills/cloud-token-tools}"
 NO_RC="${NO_RC:-0}"
 NO_PKG="${NO_PKG:-0}"
 NO_LINK="${NO_LINK:-0}"
+NO_GH_LOGIN="${NO_GH_LOGIN:-0}"
+FORCE_GH_LOGIN="${GH_LOGIN:-0}"
 ORIG_PATH="${PATH}"
 MODE="core"
 USE_BUNDLE=1
@@ -79,6 +83,8 @@ while [ $# -gt 0 ]; do
     --check)      CHECK_ONLY=1 ;;
     --with-skill) WITH_SKILL=1 ;;
     --no-rc)      NO_RC=1 ;;
+    --gh-login)   FORCE_GH_LOGIN=1; NO_GH_LOGIN=0 ;;
+    --no-gh-login) NO_GH_LOGIN=1 ;;
     --ref)
       shift
       REF="${1:-main}"
@@ -98,7 +104,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--no-link] [--update | --no-update] [--force] [--with-skill] [--no-rc] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--no-link] [--update | --no-update] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
     *)
@@ -500,6 +506,278 @@ link_into_prefix_bin() {
   done
 }
 
+# GitHub CLI auth & private-repo (clone/push) readiness check + safe browser OAuth Device Flow setup
+GH_AUTH_STATE="no_gh"
+check_gh_repo_auth() {
+  local strip_env="${1:-0}"
+  GH_AUTH_STATE="no_gh"
+  command -v gh >/dev/null 2>&1 || return 1
+
+  local status_out="" status_rc=0
+  local -a env_prefix=()
+  if [ "$strip_env" -eq 1 ]; then
+    env_prefix=(env -u GITHUB_TOKEN -u GH_TOKEN)
+  fi
+
+  status_out="$("${env_prefix[@]}" gh auth status --hostname github.com --active 2>&1)" || status_rc=$?
+  if [ "$status_rc" -ne 0 ] && printf '%s' "$status_out" | grep -qiE 'unknown flag.*--active'; then
+    status_rc=0
+    status_out="$("${env_prefix[@]}" gh auth status --hostname github.com 2>&1)" || status_rc=$?
+  fi
+  if [ "$status_rc" -ne 0 ] && printf '%s' "$status_out" | grep -qiE 'unknown flag.*--hostname'; then
+    status_rc=0
+    status_out="$("${env_prefix[@]}" gh auth status 2>&1)" || status_rc=$?
+  fi
+  if [ "$status_rc" -ne 0 ]; then
+    GH_AUTH_STATE="not_logged_in"
+    return 1
+  fi
+
+  # Extract 'Token scopes:' for github.com, preferring the active account when multiple accounts exist.
+  local scopes_line=""
+  scopes_line="$(printf '%s\n' "$status_out" | awk '
+    BEGIN { in_gh = 0; saw_host = 0; is_active = 0; cur_scopes = ""; first_scopes = ""; active_scopes = "" }
+    /^[^[:space:]]/ {
+      if (in_gh && is_active && cur_scopes != "" && active_scopes == "") active_scopes = cur_scopes
+      if ($0 ~ /^github\.com([[:space:]]|$)/) { in_gh = 1; saw_host = 1 }
+      else { in_gh = 0 }
+      is_active = 0; cur_scopes = ""
+      next
+    }
+    in_gh || !saw_host {
+      if ($0 ~ /Logged in to/) {
+        if (is_active && cur_scopes != "" && active_scopes == "") active_scopes = cur_scopes
+        is_active = 0; cur_scopes = ""
+      } else if ($0 ~ /Active account:[[:space:]]*true/) {
+        is_active = 1
+      } else if ($0 ~ /Active account:[[:space:]]*false/) {
+        is_active = 0
+      } else if ($0 ~ /Token scopes:/) {
+        cur_scopes = $0
+        if (first_scopes == "") first_scopes = $0
+        if (is_active && active_scopes == "") active_scopes = $0
+      }
+    }
+    END {
+      if (active_scopes == "" && is_active && cur_scopes != "") active_scopes = cur_scopes
+      if (active_scopes != "") print active_scopes
+      else if (first_scopes != "") print first_scopes
+    }
+  ')"
+
+  if [ -n "$scopes_line" ]; then
+    # Match exact 'repo' token on 'Token scopes:' line (avoid matching 'public_repo' or 'repo:status').
+    local norm_scopes=""
+    norm_scopes=",$(printf '%s' "${scopes_line#*Token scopes:}" | tr -d "'\" \t\r"),"
+    case "$norm_scopes" in
+      *,repo,*) ;;
+      *)
+        GH_AUTH_STATE="missing_scope"
+        return 1
+        ;;
+    esac
+  else
+    # Fine-grained PAT (no 'Token scopes:' line): verify live github.com API access succeeds
+    if ! "${env_prefix[@]}" gh api --hostname github.com user >/dev/null 2>&1; then
+      GH_AUTH_STATE="not_logged_in"
+      return 1
+    fi
+  fi
+
+  GH_AUTH_STATE="ok"
+  return 0
+}
+
+git_gh_cred_ready() {
+  command -v git >/dev/null 2>&1 || return 0
+  local cfg_dir="${TMP_DIR:-/tmp}"
+  local -a git_cmd=(git config --global --get-all credential.https://github.com.helper)
+  if [ -d "$cfg_dir" ]; then
+    git_cmd=(git -C "$cfg_dir" config --get-all credential.https://github.com.helper)
+  fi
+  # Pipe directly so command substitution never strips a trailing empty reset line ('helper = ').
+  "${git_cmd[@]}" 2>/dev/null | awk '
+    BEGIN { saw = 0; found = 0 }
+    {
+      saw = 1
+      if ($0 ~ /^[[:space:]]*$/) found = 0
+      else if ($0 ~ /auth git-credential/) found = 1
+    }
+    END { exit(saw && found ? 0 : 1) }
+  '
+}
+
+ensure_gh_git_credential() {
+  local strip_env="${1:-0}"
+  command -v git >/dev/null 2>&1 || return 0
+  if ! git_gh_cred_ready; then
+    local -a env_prefix=()
+    [ "$strip_env" -eq 1 ] && env_prefix=(env -u GITHUB_TOKEN -u GH_TOKEN)
+    "${env_prefix[@]}" gh auth setup-git --hostname github.com >/dev/null 2>&1 \
+      || "${env_prefix[@]}" gh auth setup-git >/dev/null 2>&1 || return 1
+  fi
+  return 0
+}
+
+should_check_gh_auth() {
+  [ "$NO_GH_LOGIN" -eq 0 ] || return 1
+  [ "$CHECK_ONLY" -eq 0 ] || return 1
+  if [ "$FORCE_GH_LOGIN" -eq 1 ]; then
+    return 0
+  fi
+  # Default automatic check: Linux --full installs or explicit --only gh
+  [ "$IS_ANDROID" -eq 0 ] || return 1
+  if [ "$MODE" = "full" ] && [ "$ONLY_SET" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$ONLY_SET" -eq 1 ]; then
+    case ",${ONLY_TOOLS}," in
+      *,gh,*) return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+can_prompt_tty() {
+  (: </dev/tty >/dev/tty) 2>/dev/null || return 1
+  if [ "$FORCE_GH_LOGIN" -eq 1 ]; then
+    return 0
+  fi
+  [ -t 1 ] || [ -t 2 ]
+}
+
+has_gui_browser() {
+  [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${BROWSER:-}" ] || command -v wslview >/dev/null 2>&1
+}
+
+setup_github_auth() {
+  should_check_gh_auth || return 0
+  export PATH="${BIN_DIR}:${PATH}"
+
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "WARN: gh CLI not found; skipping GitHub authentication setup." >&2
+    return 0
+  fi
+
+  if check_gh_repo_auth 0; then
+    if ensure_gh_git_credential 0; then
+      if command -v git >/dev/null 2>&1; then
+        echo "  GITHUB_AUTH=ok (private repo clone/push ready via HTTPS)"
+      else
+        echo "  GITHUB_AUTH=ok (repo scope ready; install git to clone/push)"
+      fi
+    else
+      echo "WARN: GitHub CLI is authenticated, but 'gh auth setup-git' failed." >&2
+    fi
+    return 0
+  fi
+
+  # Re-check stored hosts.yml ignoring any read-only GITHUB_TOKEN/GH_TOKEN env var
+  local hosts_state="$GH_AUTH_STATE"
+  if [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ]; then
+    if check_gh_repo_auth 1; then
+      if ensure_gh_git_credential 1; then
+        echo "  GITHUB_AUTH=ok (private repo clone/push ready via stored HTTPS login)"
+      else
+        echo "WARN: GitHub CLI is authenticated, but 'gh auth setup-git' failed." >&2
+      fi
+      echo "INFO: GITHUB_TOKEN/GH_TOKEN is set in this shell and may override your stored gh login." >&2
+      return 0
+    fi
+    hosts_state="$GH_AUTH_STATE"
+  fi
+
+  local auth_cmd="login"
+  if [ "$hosts_state" = "missing_scope" ]; then
+    auth_cmd="refresh"
+  fi
+
+  if ! can_prompt_tty; then
+    echo "INFO: GitHub is not authenticated for private repo clone/push (${hosts_state})." >&2
+    if [ "$auth_cmd" = "refresh" ]; then
+      echo "INFO: Run in an interactive terminal: gh auth refresh --hostname github.com --scopes repo && gh auth setup-git" >&2
+    else
+      echo "INFO: Run in an interactive terminal: gh auth login --hostname github.com --git-protocol https --scopes repo --web && gh auth setup-git" >&2
+    fi
+    return 0
+  fi
+
+  {
+    printf '\n'
+    echo "──────────────────────────────────────────────────────────────────"
+    if [ "$auth_cmd" = "refresh" ]; then
+      echo "GitHub連携の確認: ログイン済みですが、プライベートリポジトリ操作に必要な"
+      echo "権限 (repo scope) が不足しています。ブラウザ経由で安全に追加します。"
+    else
+      echo "GitHub連携の確認: このLinux環境はまだGitHubにログインしていません。"
+      echo "プライベートリポジトリのクローン/プッシュを有効にするため、"
+      echo "ブラウザ経由の OAuth デバイス認証で安全に連携できます。"
+    fi
+    echo "  ・プロトコル : HTTPS (最小権限スコープ: repo)"
+    echo "  ・認証情報   : OSキーリング / ~/.config/gh/hosts.yml (0600) に安全保存"
+    echo "  ・無効化     : 次回以降は --no-gh-login でスキップ可能"
+    if ! has_gui_browser; then
+      echo "  ※ GUIブラウザが検出されませんでした。表示されるワンタイムコードを控え、"
+      echo "     https://github.com/login/device を手元のブラウザで開いて承認してください。"
+    fi
+    echo "──────────────────────────────────────────────────────────────────"
+  } >/dev/tty
+
+  local reply=""
+  printf 'GitHub ブラウザ認証を開始しますか？ [Y/n]: ' >/dev/tty
+  IFS= read -r reply </dev/tty || reply="n"
+  case "$reply" in
+    [nN]|[nN][oO])
+      {
+        echo "  SKIP: GitHub認証をスキップしました。後から以下で連携できます:"
+        if [ "$auth_cmd" = "refresh" ]; then
+          echo "    gh auth refresh --hostname github.com --scopes repo && gh auth setup-git"
+        else
+          echo "    gh auth login --hostname github.com --git-protocol https --scopes repo --web && gh auth setup-git"
+        fi
+      } >/dev/tty
+      return 0
+      ;;
+  esac
+
+  local login_rc=0
+  if [ "$auth_cmd" = "refresh" ]; then
+    env -u GITHUB_TOKEN -u GH_TOKEN \
+      gh auth refresh --hostname github.com --scopes repo \
+      </dev/tty >/dev/tty 2>&1 || login_rc=$?
+  else
+    env -u GITHUB_TOKEN -u GH_TOKEN \
+      gh auth login --hostname github.com --git-protocol https --scopes repo --web \
+      </dev/tty >/dev/tty 2>&1 || login_rc=$?
+  fi
+
+  if [ "$login_rc" -ne 0 ]; then
+    if [ "$auth_cmd" = "refresh" ]; then
+      echo "WARN: GitHub browser authentication did not complete (exit ${login_rc}). Retry later with: gh auth refresh --hostname github.com --scopes repo && gh auth setup-git" >&2
+    else
+      echo "WARN: GitHub browser authentication did not complete (exit ${login_rc}). Retry later with: gh auth login --hostname github.com --git-protocol https --scopes repo --web && gh auth setup-git" >&2
+    fi
+    return 0
+  fi
+
+  # Configure git credential helper cleanly and verify stored auth state
+  env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com >/dev/null 2>&1 \
+    || env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git >/dev/null 2>&1 || true
+
+  if check_gh_repo_auth 1; then
+    if command -v git >/dev/null 2>&1 && ! git_gh_cred_ready; then
+      echo "WARN: GitHub login succeeded, but git credential helper is not configured. Run: gh auth setup-git" >&2
+    else
+      echo "  GITHUB_AUTH=ok (private repo clone/push ready via HTTPS)"
+    fi
+    if [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ]; then
+      echo "INFO: GITHUB_TOKEN/GH_TOKEN is set in this shell and may override your stored gh login." >&2
+    fi
+  else
+    echo "WARN: GitHub login completed, but repo scope verification failed (${GH_AUTH_STATE}). Check with: gh auth status" >&2
+  fi
+}
+
 if [ "$CHECK_ONLY" -eq 1 ]; then
   echo "PLATFORM=${PLATFORM_LABEL}"
   echo "BIN_DIR=${BIN_DIR}"
@@ -533,6 +811,17 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
       printf "MISS\t%-14s\t-\n" "$c"
     fi
   done
+  if command -v gh >/dev/null 2>&1; then
+    check_gh_repo_auth 0 || true
+    echo "GITHUB_AUTH=${GH_AUTH_STATE}"
+    if command -v git >/dev/null 2>&1; then
+      if git_gh_cred_ready; then
+        echo "GITHUB_GIT_CRED=ok"
+      else
+        echo "GITHUB_GIT_CRED=missing"
+      fi
+    fi
+  fi
   exit 0
 fi
 
@@ -604,6 +893,7 @@ elif [ "$FORCE" -eq 0 ] && [ "$ONLY_SET" -eq 0 ] && [ -f "${BIN_DIR}/.installed-
         elif ! is_on_orig_path "$BIN_DIR"; then
           echo "PATH_HINT: export PATH=\"${BIN_DIR}:\$PATH\""
         fi
+        setup_github_auth
         exit 0
       fi
       echo "INFO: missing ${#MISSING_TOOLS[@]} tool(s) for ${MODE}; installing only missing ones: ${MISSING_TOOLS[*]}"
@@ -1569,7 +1859,10 @@ if [ "$USE_BUNDLE" -eq 1 ] && [ "$SYNC_UPDATE" -eq 0 ]; then
           SUMS_PID=""
         fi
         EXPECTED_SHA="$(lookup_expected_sha256 "$SUMS_FILE" "$BUNDLE_NAME" || true)"
-        if [ -n "$EXPECTED_SHA" ]; then
+        if [ -z "$EXPECTED_SHA" ]; then
+          echo "WARN: missing SHA256SUMS entry for ${BUNDLE_NAME}; falling back to upstream downloads" >&2
+          VERIFY_OK=0
+        else
           ACTUAL_SHA=""
           read -r ACTUAL_SHA _ < "$HASH_OUT" || true
           ACTUAL_SHA="$(printf '%s' "$ACTUAL_SHA" | tr 'A-F' 'a-f')"
@@ -2257,3 +2550,4 @@ done
 if [ "${#LOCAL_BINS[@]}" -gt 0 ]; then
   printf '%s\n' "${LOCAL_BINS[@]}" | sort | tr '\n' ' '; echo
 fi
+setup_github_auth

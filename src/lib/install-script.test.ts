@@ -1585,6 +1585,513 @@ fi
   }
 });
 
+test('GitHub auth check: already authenticated with repo scope runs gh auth setup-git automatically', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-gh-ok-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+  const shimDir = path.join(tmpHome, 'shims');
+  const ghLog = path.join(tmpHome, 'gh_calls.log');
+  const gitConfig = path.join(tmpHome, '.gitconfig');
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(gitConfig, '', 'utf8');
+
+  fs.writeFileSync(
+    path.join(shimDir, 'gh'),
+    `#!/usr/bin/env bash
+echo "$*" >> "${ghLog}"
+case "$1 $2" in
+  "--version ") echo "gh version 2.67.0" ;;
+  "auth status")
+    echo "github.com"
+    echo "  ✓ Logged in to github.com account testuser (keyring)"
+    echo "  - Token scopes: 'gist', 'read:org', 'repo'"
+    exit 0
+    ;;
+  "auth setup-git")
+    git config --global credential.https://github.com.helper "!${shimDir}/gh auth git-credential"
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end('\n');
+    },
+  });
+
+  try {
+    const res = await runInstall(['--only', 'gh'], {
+      HOME: tmpHome,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.match(res.stdout, /GITHUB_AUTH=ok/);
+    const calls = fs.readFileSync(ghLog, 'utf8');
+    assert.match(calls, /auth setup-git/);
+    assert.doesNotMatch(calls, /auth login/);
+
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    assert.match(checkRes.stdout, /GITHUB_AUTH=ok/);
+    assert.match(checkRes.stdout, /GITHUB_GIT_CRED=ok/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('GitHub auth check: public_repo/repo:status does not satisfy private repo scope and --no-gh-login skips check', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-gh-scope-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+  const shimDir = path.join(tmpHome, 'shims');
+  const gitConfig = path.join(tmpHome, '.gitconfig');
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(gitConfig, '', 'utf8');
+
+  fs.writeFileSync(
+    path.join(shimDir, 'gh'),
+    `#!/usr/bin/env bash
+case "$1 $2" in
+  "--version ") echo "gh version 2.67.0" ;;
+  "auth status")
+    echo "github.com"
+    echo "  ✓ Logged in to github.com account testuser (keyring)"
+    echo "  - Token scopes: 'public_repo', 'repo:status', 'gist'"
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end('\n');
+    },
+  });
+
+  try {
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    assert.match(checkRes.stdout, /GITHUB_AUTH=missing_scope/);
+    assert.match(checkRes.stdout, /GITHUB_GIT_CRED=missing/);
+
+    // Non-interactive --only gh prints gh auth refresh guidance without hanging
+    const res = await runInstall(['--only', 'gh'], {
+      HOME: tmpHome,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.match(res.stderr, /gh auth refresh --hostname github\.com --scopes repo/);
+
+    // --no-gh-login skips auth check completely
+    const skipRes = await runInstall(['--only', 'gh', '--no-gh-login'], {
+      HOME: tmpHome,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(skipRes.exitCode, 0, skipRes.stderr);
+    assert.doesNotMatch(skipRes.stderr, /gh auth refresh/);
+    assert.doesNotMatch(skipRes.stdout, /GITHUB_AUTH=/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('GitHub auth interactive PTY flow: prompts on /dev/tty even when piped, strips GITHUB_TOKEN, runs web device login + setup-git', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-gh-pty-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+  const shimDir = path.join(tmpHome, 'shims');
+  const stateFile = path.join(tmpHome, 'gh_authed');
+  const ghLog = path.join(tmpHome, 'gh_pty.log');
+  const gitConfig = path.join(tmpHome, '.gitconfig');
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(gitConfig, '', 'utf8');
+
+  fs.writeFileSync(
+    path.join(shimDir, 'gh'),
+    `#!/usr/bin/env bash
+echo "ENV_TOKEN=\${GITHUB_TOKEN:-unset}:\${GH_TOKEN:-unset} ARGS=$*" >> "${ghLog}"
+case "$1 $2" in
+  "--version ") echo "gh version 2.67.0" ;;
+  "auth status")
+    if [ -f "${stateFile}" ] && [ -z "\${GITHUB_TOKEN:-}\${GH_TOKEN:-}" ]; then
+      echo "github.com"
+      echo "  ✓ Logged in to github.com account testuser (keyring)"
+      echo "  - Token scopes: 'repo'"
+      exit 0
+    fi
+    echo "You are not logged into any GitHub hosts." >&2
+    exit 1
+    ;;
+  "auth login")
+    echo "ONE_TIME_CODE=ABCD-1234"
+    : > "${stateFile}"
+    exit 0
+    ;;
+  "auth setup-git")
+    git config --global credential.https://github.com.helper "!${shimDir}/gh auth git-credential"
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end('\n');
+    },
+  });
+
+  try {
+    // Run install.sh piped via stdin (`cat install.sh | bash -s -- --only gh`) inside a real PTY
+    const pyScript = `
+import fcntl, os, pty, select, subprocess, sys, termios, time
+master, slave = pty.openpty()
+def setup_ctty():
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+env = os.environ.copy()
+cmd = ["bash", "-c", "cat " + sys.argv[1] + " | bash -s -- --only gh"]
+proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, env=env, preexec_fn=setup_ctty, close_fds=True)
+os.close(slave)
+out = bytearray()
+sent_enter = False
+deadline = time.time() + 10
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.2)
+    if master in r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out.extend(chunk)
+        if (not sent_enter) and b"[Y/n]" in out:
+            os.write(master, b"\\n")
+            sent_enter = True
+    elif proc.poll() is not None:
+        break
+rc = proc.wait(timeout=5)
+os.close(master)
+sys.stdout.buffer.write(out)
+sys.exit(rc)
+`;
+    const ptyOut = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'python3',
+        ['-c', pyScript, INSTALL_SH],
+        {
+          env: {
+            ...process.env,
+            NO_RC: '1',
+            HOME: tmpHome,
+            GIT_CONFIG_GLOBAL: gitConfig,
+            BIN_DIR: binDir,
+            LIB_DIR: libDir,
+            PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+            GITHUB_TOKEN: 'readonly-rate-limit-token',
+            GITHUB_BASE: srv.baseUrl,
+            GITHUB_API_BASE: srv.baseUrl,
+          },
+          encoding: 'utf8',
+          timeout: 15000,
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            reject(new Error(`${err.message}\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+            return;
+          }
+          resolve(stdout);
+        },
+      );
+    });
+
+    assert.match(ptyOut, /\[Y\/n\]/);
+    assert.match(ptyOut, /ONE_TIME_CODE=ABCD-1234/);
+    assert.match(ptyOut, /GITHUB_AUTH=ok/);
+    assert.match(ptyOut, /GITHUB_TOKEN\/GH_TOKEN/);
+    const calls = fs.readFileSync(ghLog, 'utf8');
+    assert.match(calls, /ENV_TOKEN=unset:unset ARGS=auth login --hostname github\.com --git-protocol https --scopes repo --web/);
+    assert.match(calls, /ENV_TOKEN=unset:unset ARGS=auth setup-git --hostname github\.com/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('Audit regression: multi-account checks active account scope, trailing empty git helper is missing, and valid hosts.yml skips re-login under read-only env token', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-audit-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+  const shimDir = path.join(tmpHome, 'shims');
+  const gitConfig = path.join(tmpHome, '.gitconfig');
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+  // Empty helper line resets the preceding gh auth git-credential helper
+  fs.writeFileSync(
+    gitConfig,
+    `[credential "https://github.com"]\n\thelper = !/usr/bin/gh auth git-credential\n\thelper = \n`,
+    'utf8',
+  );
+
+  // First account (inactive) has 'repo', second account (active) only has 'public_repo'
+  fs.writeFileSync(
+    path.join(shimDir, 'gh'),
+    `#!/usr/bin/env bash
+case "$1 $2" in
+  "--version ") echo "gh version 2.67.0" ;;
+  "auth status")
+    if [ -n "\${GITHUB_TOKEN:-}\${GH_TOKEN:-}" ]; then
+      echo "github.com"
+      echo "  ✓ Logged in to github.com account env-readonly (GITHUB_TOKEN)"
+      echo "  - Active account: true"
+      echo "  - Token scopes: 'public_repo'"
+      exit 0
+    fi
+    echo "github.com"
+    echo "  ✓ Logged in to github.com account old-user (keyring)"
+    echo "  - Active account: false"
+    echo "  - Token scopes: 'repo'"
+    echo "  ✓ Logged in to github.com account active-user (keyring)"
+    echo "  - Active account: true"
+    echo "  - Token scopes: 'public_repo'"
+    exit 0
+    ;;
+  "auth setup-git") exit 0 ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  try {
+    const checkRes = await runInstall(['--check'], {
+      HOME: tmpHome,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+    });
+    assert.equal(checkRes.exitCode, 0);
+    assert.match(checkRes.stdout, /GITHUB_AUTH=missing_scope/);
+    assert.match(checkRes.stdout, /GITHUB_GIT_CRED=missing/);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  // Now simulate read-only GITHUB_TOKEN shadowing a valid stored hosts.yml login
+  const tmpHome2 = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-audit-shadow-'));
+  const binDir2 = path.join(tmpHome2, '.local', 'bin');
+  const libDir2 = path.join(tmpHome2, '.local', 'lib', 'ai-kit');
+  const shimDir2 = path.join(tmpHome2, 'shims');
+  const ghLog2 = path.join(tmpHome2, 'gh_shadow.log');
+  const gitConfig2 = path.join(tmpHome2, '.gitconfig');
+  fs.mkdirSync(shimDir2, { recursive: true });
+  fs.mkdirSync(binDir2, { recursive: true });
+  fs.writeFileSync(gitConfig2, '', 'utf8');
+
+  fs.writeFileSync(
+    path.join(shimDir2, 'gh'),
+    `#!/usr/bin/env bash
+echo "$*" >> "${ghLog2}"
+case "$1 $2" in
+  "--version ") echo "gh version 2.67.0" ;;
+  "auth status")
+    if [ -n "\${GITHUB_TOKEN:-}\${GH_TOKEN:-}" ]; then
+      echo "github.com"
+      echo "  ✓ Logged in to github.com account env-readonly (GITHUB_TOKEN)"
+      echo "  - Token scopes: 'public_repo'"
+      exit 0
+    fi
+    echo "github.com"
+    echo "  ✓ Logged in to github.com account stored-user (keyring)"
+    echo "  - Active account: true"
+    echo "  - Token scopes: 'repo'"
+    exit 0
+    ;;
+  "auth setup-git")
+    git config --global credential.https://github.com.helper "!${shimDir2}/gh auth git-credential"
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end('\n');
+    },
+  });
+
+  try {
+    const res = await runInstall(['--only', 'gh'], {
+      HOME: tmpHome2,
+      GIT_CONFIG_GLOBAL: gitConfig2,
+      BIN_DIR: binDir2,
+      LIB_DIR: libDir2,
+      PATH: `${shimDir2}:${binDir2}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_TOKEN: 'readonly-env-token',
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.match(res.stdout, /GITHUB_AUTH=ok/);
+    assert.match(res.stderr, /GITHUB_TOKEN\/GH_TOKEN/);
+    const calls = fs.readFileSync(ghLog2, 'utf8');
+    assert.doesNotMatch(calls, /auth login/);
+    assert.doesNotMatch(calls, /auth refresh/);
+    assert.match(calls, /auth setup-git/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome2, { recursive: true, force: true });
+  }
+});
+
+test('Audit regression: verified bundle mode fails closed when SHA256SUMS entry is missing and falls back cleanly', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-audit-nosha-'));
+  const binDir = path.join(tmpHome, '.local', 'bin');
+  const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
+
+  const unverifiedBundle = makeTarGz({
+    uv: { content: makeFakeExecutable('uv', 'UNVERIFIED'), mode: 0o755 },
+    rtk: { content: makeFakeExecutable('rtk', 'UNVERIFIED'), mode: 0o755 },
+  });
+  const goodUvTar = makeTarGz({
+    uv: { content: makeFakeExecutable('uv', '0.6.2-fallback'), mode: 0o755 },
+  });
+  const goodRtkTar = makeTarGz({
+    rtk: { content: makeFakeExecutable('rtk', '0.10.2-fallback'), mode: 0o755 },
+  });
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/SHA256SUMS.txt': (_req, res) => {
+      res.writeHead(200);
+      res.end('# intentionally missing minimal-linux-x86_64.tar.gz\n');
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/minimal-linux-x86_64.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(unverifiedBundle);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end(
+        [
+          `linux-x86_64\tuv\t${srv.baseUrl}/assets/uv.tar.gz`,
+          `linux-x86_64\trtk\t${srv.baseUrl}/assets/rtk.tar.gz`,
+        ].join('\n') + '\n',
+      );
+    },
+    '/assets/uv.tar.gz': (_req, res) => { res.writeHead(200); res.end(goodUvTar); },
+    '/assets/rtk.tar.gz': (_req, res) => { res.writeHead(200); res.end(goodRtkTar); },
+  });
+
+  try {
+    const res = await runInstall(['--minimal'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.match(res.stderr, /missing SHA256SUMS entry/);
+    assert.equal(
+      execFileSync(path.join(binDir, 'uv'), ['--version'], { encoding: 'utf8' }).trim(),
+      'uv 0.6.2-fallback',
+    );
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
 
 
 

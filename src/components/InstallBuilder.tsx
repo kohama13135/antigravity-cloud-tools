@@ -10,6 +10,46 @@ import {
 
 type Platform = 'linux' | 'android' | 'windows';
 type InstallMode = 'full' | 'android-dev' | 'core' | 'ai-studio' | 'slim' | 'minimal' | 'only';
+type JobsPreset = 'auto' | '4' | '8' | '12';
+
+const JOBS_PRESETS: { id: JobsPreset; label: string }[] = [
+  { id: 'auto', label: 'Auto (6–12)' },
+  { id: '4', label: '4' },
+  { id: '8', label: '8' },
+  { id: '12', label: '12' },
+];
+
+const OPTIMIZATION_ROWS: {
+  path: string;
+  mechanism: string;
+  timing: string;
+  safety: string;
+}[] = [
+  {
+    path: 'Linux x86_64 バンドル',
+    mechanism: 'zstd -T0 マルチスレッド展開 · tar --no-same-owner · 単一バッチ mv コミット · SHA256SUMS 参照による 404 回避',
+    timing: '初回 / 再実行',
+    safety: '1パス SHA256 検証・アトミック展開を維持',
+  },
+  {
+    path: 'Android ARM64 / Termux',
+    mechanism: '連想配列パッケージ照合 · 不要な二重 pkg update 排除 · prefix 内 apt-get 直接実行 · 純粋 Bash リンク生成',
+    timing: '初回 / 追加',
+    safety: 'ネイティブ Bionic パッケージ優先・既存コマンド非上書き',
+  },
+  {
+    path: '個別取得 (--only / --no-bundle / aarch64)',
+    mechanism: 'ワーカープール並列制御 (--jobs) · urls.tsv 非同期先行取得＆メモリ索引 · 1往復での主/副パターン同時照合 · 遅延 gh 認証 · ZIP 対象バイナリ抽出',
+    timing: '初回 / 部分追加',
+    safety: '実行互換性チェック (exit 126/127 検知) を全バイナリで維持',
+  },
+  {
+    path: '再実行 / --force (--cache)',
+    mechanism: 'ホストツール探索前の早期冪等スキップ · SHA256 一致時のローカルバンドル即展開 · urls.tsv TTL 再利用',
+    timing: '2回目以降',
+    safety: 'キャッシュヒット時も毎回 SHA256SUMS 照合・不一致時は自動破棄し再取得',
+  },
+];
 
 const MODE_INFO: {
   id: InstallMode;
@@ -96,6 +136,9 @@ export function InstallBuilder({
   const [noLink, setNoLink] = useState(false);
   const [force, setForce] = useState(false);
   const [noRc, setNoRc] = useState(false);
+  const [noGhLogin, setNoGhLogin] = useState(false);
+  const [jobs, setJobs] = useState<JobsPreset>('auto');
+  const [useCache, setUseCache] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const newToolCount = useMemo(
@@ -120,7 +163,10 @@ export function InstallBuilder({
   }, [categoryFilter, searchQuery, onlyNewFilter]);
 
   const command = useMemo(() => {
-    const cleanRef = ref.trim();
+    const rawRef = ref.trim();
+    const isSafeRef =
+      rawRef !== '' && /^[A-Za-z0-9._/-]+$/.test(rawRef) && !rawRef.includes('..');
+    const cleanRef = isSafeRef ? rawRef : '';
     if (platform === 'windows') {
       const refUrl = cleanRef || 'main';
       if (!withSkill && !cleanRef) {
@@ -142,18 +188,21 @@ export function InstallBuilder({
       if (mode === 'ai-studio' && verify) args.push('--verify');
       if (mode !== 'ai-studio' && fast) args.push('--fast');
       if (noBundle) args.push('--no-bundle');
+      if (noGhLogin) args.push('--no-gh-login');
     } else if (platform === 'android') {
       if (noPkg) args.push('--no-pkg');
       if (noLink) args.push('--no-link');
     }
     if (force) args.push('--force');
     if (noRc) args.push('--no-rc');
+    if (useCache) args.push('--cache');
+    if (jobs !== 'auto') args.push(`--jobs ${jobs}`);
     if (withSkill) args.push('--with-skill');
     if (cleanRef) args.push(`--ref ${cleanRef}`);
 
     const urlRef = cleanRef || 'main';
     return `curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/${urlRef}/install.sh | bash -s -- ${args.join(' ')}`;
-  }, [platform, mode, selectedTools, ref, withSkill, fast, verify, noBundle, noPkg, noLink, force, noRc]);
+  }, [platform, mode, selectedTools, ref, withSkill, fast, verify, noBundle, noGhLogin, noPkg, noLink, force, noRc, jobs, useCache]);
 
   const toggleTool = (tool: string, switchToOnly = false) => {
     setSelectedTools((prev) =>
@@ -329,6 +378,15 @@ export function InstallBuilder({
                     />
                     <span>Individual downloads (--no-bundle)</span>
                   </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={noGhLogin}
+                      onChange={(e) => setNoGhLogin(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Skip GitHub browser login (--no-gh-login)</span>
+                  </label>
                 </>
               )}
               {platform === 'android' && (
@@ -374,12 +432,46 @@ export function InstallBuilder({
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={useCache}
+                  onChange={(e) => setUseCache(e.target.checked)}
+                  className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                />
+                <span>Reuse SHA256-verified cache (--cache)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={withSkill}
                   onChange={(e) => setWithSkill(e.target.checked)}
                   className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                 />
                 <span>Include agent skill (--with-skill)</span>
               </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <span className="font-medium text-slate-700 whitespace-nowrap">
+                並列ワーカー数 (<code className="font-mono text-slate-800">--jobs</code>)
+              </span>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+                {JOBS_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setJobs(preset.id)}
+                    className={`px-2.5 py-1 text-xs font-medium font-mono tabular-nums rounded whitespace-nowrap shrink-0 transition-colors ${
+                      jobs === preset.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-slate-500">
+                個別取得・フォールバック時の同時接続上限を制御し、429リトライやI/O競合を防ぎます。
+              </span>
             </div>
             {platform === 'android' && (
               <p className="text-xs text-slate-500 leading-relaxed">
@@ -608,6 +700,40 @@ export function InstallBuilder({
                   <td className="px-5 py-3 font-mono text-xs text-teal-700 whitespace-nowrap">{m.flag}</td>
                   <td className="px-5 py-3 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">{m.size}</td>
                   <td className="px-5 py-3 text-xs text-slate-600">{m.useCase}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Speed & Safety Architecture Reference */}
+      <div className="border border-slate-200 bg-white rounded-lg overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">
+            高速化メカニズムと安全性（インストール内容不変）
+          </h3>
+          <span className="text-xs text-slate-500">
+            デフォルトで全経路最適化が有効 · SHA256検証と実行互換性チェックを維持
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                <th className="px-5 py-2.5 whitespace-nowrap">対象経路</th>
+                <th className="px-4 py-2.5">主な高速化メカニズム</th>
+                <th className="px-4 py-2.5 whitespace-nowrap">効く場面</th>
+                <th className="px-5 py-2.5">安全性・内容の保証</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {OPTIMIZATION_ROWS.map((row) => (
+                <tr key={row.path} className="hover:bg-slate-50/70">
+                  <td className="px-5 py-3 font-medium text-slate-900 whitespace-nowrap">{row.path}</td>
+                  <td className="px-4 py-3 text-xs text-slate-700 leading-relaxed">{row.mechanism}</td>
+                  <td className="px-4 py-3 text-xs font-mono text-slate-600 whitespace-nowrap">{row.timing}</td>
+                  <td className="px-5 py-3 text-xs text-slate-600">{row.safety}</td>
                 </tr>
               ))}
             </tbody>
