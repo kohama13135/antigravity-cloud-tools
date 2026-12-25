@@ -175,15 +175,15 @@ export function buildBundleDirectSteps(
       },
       {
         id: 'extract',
-        label: 'Step 3 · ホーム直展開（後処理ゼロ）',
-        note: '~/.local/bin・~/.local/lib/ai-kit・agct がそのまま正しい階層へ展開されます（mv や .bundle-meta 削除は不要）。',
-        command: `tar -xzf "${archivePath}" -C ~`,
+        label: 'Step 3 · 専用フォルダへ展開（~/.local/agct）',
+        note: 'ホーム直下（~）への展開を避け、~/.local/agct へ安全に展開します（mv や .bundle-meta 削除は不要）。',
+        command: `mkdir -p "$HOME/.local/agct" && tar -xzf "${archivePath}" -C "$HOME/.local/agct"`,
       },
       {
         id: 'path',
         label: 'Step 4 · PATH 反映＆環境診断（agct doctor）',
         note: 'PATH を通し、同梱の agct doctor でツール数・ai_kit・GitHub 認証状態を確認します。',
-        command: 'export PATH="$HOME/.local/bin:$PATH" && agct doctor',
+        command: 'export PATH="$HOME/.local/agct/.local/bin:$PATH" && agct doctor',
       },
       {
         id: 'gh-auth',
@@ -268,9 +268,9 @@ export function buildCompactBundleCommand(
           ? ' && rm -f "$C/$F" "$C/SHA256SUMS.txt"'
           : ' && rm -f "$C/$F"';
       if (verify) {
-        return `U=${bundleBase} F=${bundleName} C="$HOME/.cache/agct" && mkdir -p "$C" && curl -fsSL "$U/$F" -o "$C/$F" "$U/SHA256SUMS.txt" -o "$C/SHA256SUMS.txt" && awk -v f="$F" '$2==f||$2=="*"f' "$C/SHA256SUMS.txt" | (cd "$C" && sha256sum -c -) && tar -xzf "$C/$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+        return `U=${bundleBase} F=${bundleName} C="$HOME/.cache/agct" T="$HOME/.local/agct" && mkdir -p "$C" "$T" && curl -fsSL "$U/$F" -o "$C/$F" "$U/SHA256SUMS.txt" -o "$C/SHA256SUMS.txt" && awk -v f="$F" '$2==f||$2=="*"f' "$C/SHA256SUMS.txt" | (cd "$C" && sha256sum -c -) && tar -xzf "$C/$F" -C "$T"${cleanup} && export PATH="$T/.local/bin:$PATH"${ghPart}`;
       }
-      return `F=${bundleName} C="$HOME/.cache/agct" && mkdir -p "$C" && curl -fsSL "${bundleBase}/$F" -o "$C/$F" && tar -xzf "$C/$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+      return `F=${bundleName} C="$HOME/.cache/agct" T="$HOME/.local/agct" && mkdir -p "$C" "$T" && curl -fsSL "${bundleBase}/$F" -o "$C/$F" && tar -xzf "$C/$F" -C "$T"${cleanup} && export PATH="$T/.local/bin:$PATH"${ghPart}`;
     }
 
     const cleanup = opts.useCache
@@ -279,9 +279,9 @@ export function buildCompactBundleCommand(
         ? ' && rm -f "$F" SHA256SUMS.txt'
         : ' && rm -f "$F"';
     if (verify) {
-      return `U=${bundleBase} F=${bundleName} && curl -fsSL "$U/$F" -o "$F" "$U/SHA256SUMS.txt" -o SHA256SUMS.txt && awk -v f="$F" '$2==f||$2=="*"f' SHA256SUMS.txt | sha256sum -c - && tar -xzf "$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+      return `U=${bundleBase} F=${bundleName} T="$HOME/.local/agct" && mkdir -p "$T" && curl -fsSL "$U/$F" -o "$F" "$U/SHA256SUMS.txt" -o SHA256SUMS.txt && awk -v f="$F" '$2==f||$2=="*"f' SHA256SUMS.txt | sha256sum -c - && tar -xzf "$F" -C "$T"${cleanup} && export PATH="$T/.local/bin:$PATH"${ghPart}`;
     }
-    return `F=${bundleName} && curl -fsSL "${bundleBase}/$F" -o "$F" && tar -xzf "$F" -C ~${cleanup} && export PATH="$HOME/.local/bin:$PATH"${ghPart}`;
+    return `F=${bundleName} T="$HOME/.local/agct" && mkdir -p "$T" && curl -fsSL "${bundleBase}/$F" -o "$F" && tar -xzf "$F" -C "$T"${cleanup} && export PATH="$T/.local/bin:$PATH"${ghPart}`;
   }
 
   const bundleName = `${bundleTier}-linux-x86_64.tar.gz`;
@@ -330,16 +330,16 @@ export function buildUniversalInstallCommand(
     ? '&&([ ! -f "$M/SKILL.md" ]||(mkdir -p ~/.agents/skills/cloud-token-tools&&mv "$M/SKILL.md" ~/.agents/skills/cloud-token-tools/))'
     : '';
 
-  const installCore = `curl -fsSL "$U/$F" -o "$C/$F"&&printf '%s  %s\\n' "$R" "$C/$F"|sha256sum -c -&&case $F in *-home-*)tar -xzf "$C/$F" -C ~;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}&&rm -rf "$M";;esac&&printf '%s %s\\n' "$R" "$F">"$B/.agct-sha256"`;
+  const installCore = `curl -fsSL "$U/$F" -o "$C/$F"&&printf '%s  %s\\n' "$R" "$C/$F"|sha256sum -c -&&case $F in *-home-*)T=~/.local/agct;mkdir -p "$T"&&tar -xzf "$C/$F" -C "$T"&&B=$T/.local/bin;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}&&rm -rf "$M";;esac&&printf '%s %s\\n' "$R" "$F">"$B/.agct-sha256"`;
 
   const installOrSkip = opts.force
     ? `{ ${installCore};}`
-    : `{ grep -qxF "$R $F" "$B/.agct-sha256" 2>/dev/null||{ ${installCore};};}`;
+    : `{ grep -qxF "$R $F" ~/.local/bin/.agct-sha256 2>/dev/null||grep -qxF "$R $F" ~/.local/agct/.local/bin/.agct-sha256 2>/dev/null||{ ${installCore};};}`;
 
   const cleanup = opts.useCache ? '' : '&&rm -f "$C/$F"';
   const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
 
-  return `U=${bundleBase} B=~/.local/bin C=${cacheDir} X=-linux-x86_64.tar.gz;mkdir -p ${mkdirTargets}&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&P=$(printf '%s\\n' "$S"|awk -v h=${bundleTier}-home$X -v l=${bundleTier}$X '{sub(/^\\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}')&&[ "$P" ]&&R=\${P%% *}&&F=\${P#* }&&${installOrSkip}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
+  return `U=${bundleBase} B=~/.local/bin C=${cacheDir} X=-linux-x86_64.tar.gz;mkdir -p ${mkdirTargets}&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&P=$(printf '%s\\n' "$S"|awk -v h=${bundleTier}-home$X -v l=${bundleTier}$X '{sub(/^\\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}')&&[ "$P" ]&&R=\${P%% *}&&F=\${P#* }&&${installOrSkip}${cleanup}&&case $F in *-home-*)export PATH=~/.local/agct/.local/bin:$PATH;;*)export PATH="$B:$PATH";;esac${ghPart}`;
 }
 
 export type BundleManifestLayout = 'short-home' | 'home' | 'legacy';
@@ -386,10 +386,10 @@ export function buildPinnedBundleCommand(
   const includeGhAuth = pinned.includeGhAuth ?? false;
 
   if (pinned.layout === 'short-home' || pinned.layout === 'home') {
-    const mkdirPart = isCwd ? '' : 'mkdir -p ~/.cache/agct&&';
+    const mkdirTargets = isCwd ? '~/.local/agct' : '~/.cache/agct ~/.local/agct';
     const cleanup = opts.useCache ? '' : '&&rm -f "$F"';
     const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
-    return `F=${filePath};${mkdirPart}curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C ~${cleanup}&&export PATH=~/.local/bin:$PATH${ghPart}`;
+    return `F=${filePath} T=~/.local/agct;mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C "$T"${cleanup}&&export PATH="$T/.local/bin:$PATH"${ghPart}`;
   }
 
   const mkdirTargets = isCwd ? '"$B"' : '~/.cache/agct "$B"';
@@ -424,11 +424,13 @@ export function buildPinnedBundleSteps(
     ? ' && ([ ! -f "$HOME/.local/bin/.bundle-meta/SKILL.md" ] || (mkdir -p "$HOME/.agents/skills/cloud-token-tools" && mv "$HOME/.local/bin/.bundle-meta/SKILL.md" "$HOME/.agents/skills/cloud-token-tools/SKILL.md"))'
     : '';
   const extractCmd = isHome
-    ? `tar -xzf "${archivePath}" -C ~`
+    ? `mkdir -p "$HOME/.local/agct" && tar -xzf "${archivePath}" -C "$HOME/.local/agct"`
     : `mkdir -p "$HOME/.local/bin" "$HOME/.local/lib/ai-kit" && tar -xzf "${archivePath}" -C "$HOME/.local/bin" && ([ ! -d "$HOME/.local/bin/.bundle-meta/ai_kit" ] || (rm -rf "$HOME/.local/lib/ai-kit/ai_kit" && mv "$HOME/.local/bin/.bundle-meta/ai_kit" "$HOME/.local/lib/ai-kit/ai_kit"))${skillMove} && rm -rf "$HOME/.local/bin/.bundle-meta"`;
 
   const cleanupSuffix = opts.useCache ? '' : ` && rm -f "${archivePath}"`;
-  const pathCmd = `export PATH="$HOME/.local/bin:$PATH"${cleanupSuffix}`;
+  const pathCmd = isHome
+    ? `export PATH="$HOME/.local/agct/.local/bin:$PATH"${cleanupSuffix}`
+    : `export PATH="$HOME/.local/bin:$PATH"${cleanupSuffix}`;
 
   return [
     {
@@ -445,9 +447,9 @@ export function buildPinnedBundleSteps(
     },
     {
       id: 'extract',
-      label: isHome ? 'Step 3 · ホーム直展開のみ（tar）' : 'Step 3 · 展開＆ ai_kit 配置のみ（tar）',
+      label: isHome ? 'Step 3 · 専用フォルダへ展開（~/.local/agct）' : 'Step 3 · 展開＆ ai_kit 配置のみ（tar）',
       note: isHome
-        ? '~/.local/bin・~/.local/lib/ai-kit・agct がそのまま正しい場所へ展開されます。'
+        ? 'ホーム直下（~）への展開を避け、~/.local/agct へ安全に展開します。'
         : '~/.local/bin と ~/.local/lib/ai-kit へ展開します。',
       command: extractCmd,
     },

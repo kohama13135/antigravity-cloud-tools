@@ -1223,7 +1223,7 @@ export function InstallBuilder({
                 </pre>
                 <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
                   {bundleLayout === 'home'
-                    ? 'tar -xzf ... -C ~ だけで .local/bin・ai_kit・SKILL.md・agct が正しい位置へ展開されます（GitHub Actions の home-bundle-release.yml 実行後に利用可能）。'
+                    ? 'mkdir -p ~/.local/agct && tar -xzf ... -C ~/.local/agct だけで安全に展開されます（~ 直下展開ブロックを回避）。'
                     : '現行 bundles-latest でそのまま動作します。展開後に一時ファイルと .bundle-meta を自動削除します（Keep downloaded archive 有効時は保持）。'}
                 </div>
               </div>

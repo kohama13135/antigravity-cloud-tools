@@ -2296,8 +2296,8 @@ test('installCommands buildBundleDirectSteps emits 5 newline-free script-free st
   const homeSteps = buildBundleDirectSteps({ ...baseOpts, downloadTarget: 'cwd' }, { layout: 'home' });
   assert.equal(homeSteps.length, 5);
   assert.match(homeSteps[0].command, /full-home-linux-x86_64\.tar\.gz/);
-  assert.equal(homeSteps[2].command, 'tar -xzf "./full-home-linux-x86_64.tar.gz" -C ~');
-  assert.equal(homeSteps[3].command, 'export PATH="$HOME/.local/bin:$PATH" && agct doctor');
+  assert.equal(homeSteps[2].command, 'mkdir -p "$HOME/.local/agct" && tar -xzf "./full-home-linux-x86_64.tar.gz" -C "$HOME/.local/agct"');
+  assert.equal(homeSteps[3].command, 'export PATH="$HOME/.local/agct/.local/bin:$PATH" && agct doctor');
   assert.equal(homeSteps[4].command, 'agct auth');
 });
 
@@ -2545,7 +2545,8 @@ esac
     );
     assert.equal(/[\r\n]/.test(homeCmd), false);
     assert.doesNotMatch(homeCmd, /\.bundle-meta/);
-    assert.match(homeCmd, /tar -xzf "\$F" -C ~ && rm -f "\$F" SHA256SUMS\.txt && export PATH="\$HOME\/\.local\/bin:\$PATH" && agct auth$/);
+    assert.doesNotMatch(homeCmd, /-C ~/);
+    assert.match(homeCmd, /tar -xzf "\$F" -C "\$T" && rm -f "\$F" SHA256SUMS\.txt && export PATH="\$T\/\.local\/bin:\$PATH" && agct auth$/);
 
     const runDir = path.join(tmpRoot, 'cwd');
     fs.mkdirSync(runDir, { recursive: true });
@@ -2579,8 +2580,8 @@ esac
     assert.match(out, /AI_KIT=ok/);
     assert.match(out, /ON_PATH=yes/);
     assert.match(out, /GITHUB_GIT_CRED=ok/);
-    assert.equal(fs.existsSync(path.join(testHome, '.local', 'bin', '.bundle-meta')), false);
-    assert.equal(fs.existsSync(path.join(testHome, '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'agct', '.local', 'bin', '.bundle-meta')), false);
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'agct', '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
     assert.equal(fs.existsSync(path.join(runDir, 'full-home-linux-x86_64.tar.gz')), false);
     assert.equal(fs.existsSync(path.join(runDir, 'SHA256SUMS.txt')), false);
 
@@ -3057,26 +3058,26 @@ test('buildPinnedBundleCommand generates ultra-short verified commands for short
     assert.equal(buildPinnedBundleCommand(baseOpts, { bundleFile: 'full.tgz;rm -rf /', sha256: shortHomeSha, layout: 'short-home' }), null);
     assert.equal(buildPinnedBundleCommand(baseOpts, { bundleFile: 'full.tgz', sha256: shortHomeSha, layout: 'short-home', bundleBaseUrl: 'http://evil.example' }), null);
 
-    // Production short-home command is drastically shorter than universal fallback
+    // Production short-home command is still much shorter than universal fallback and never extracts to ~
     const prodShort = buildPinnedBundleCommand(baseOpts, { bundleFile: 'full.tgz', sha256: shortHomeSha, layout: 'short-home' });
     assert.ok(prodShort);
     assert.equal(/[\r\n]/.test(prodShort), false);
-    assert.equal(prodShort.length < 340, true, `Expected < 340 chars, got ${prodShort.length}`);
+    assert.doesNotMatch(prodShort, /-C ~/);
+    assert.equal(prodShort.length < 400, true, `Expected < 400 chars, got ${prodShort.length}`);
 
-    const runBash = (cmd: string, cwd = cwdDir) =>
+    // Real bash execution on short-home bundle succeeds and cleans archive
+    const runBash = (cmd: string) =>
       new Promise<string>((resolve, reject) => {
         execFile(
           'bash',
           ['-c', cmd],
-          { cwd, env: { ...process.env, HOME: testHome }, encoding: 'utf8', timeout: 10000 },
+          { cwd: cwdDir, env: { ...process.env, HOME: testHome }, encoding: 'utf8', timeout: 10000 },
           (err, stdout, stderr) => {
             if (err) reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
             else resolve(stdout);
           },
         );
       });
-
-    // Real bash execution on short-home bundle succeeds and cleans archive
     const shortCmd = buildPinnedBundleCommand(baseOpts, {
       bundleFile: 'full.tgz',
       sha256: shortHomeSha,
@@ -3122,13 +3123,14 @@ test('buildPinnedBundleCommand generates ultra-short verified commands for short
     assert.match(buildDockerRunCommand({ mode: 'ai-studio' }), /ghcr\.io\/kohama13135\/antigravity-cloud-tools:slim$/);
     assert.match(buildDockerRunCommand({ mode: 'full' }), /ghcr\.io\/kohama13135\/antigravity-cloud-tools:full$/);
 
-    // Policy-safe constraints: default install commands contain no gh auth, no env -u, no <<<
+    // Policy-safe constraints: default install commands contain no gh auth, no env -u, no <<<, no -C ~
     const { buildPinnedBundleSteps, buildUniversalInstallCommand } = await import('./installCommands.ts');
     const univDefault = buildUniversalInstallCommand(baseOpts);
     for (const c of [prodShort, shortCmd, legCmd, univDefault]) {
       assert.doesNotMatch(c, /<<</, 'install commands must avoid bash here-strings');
       assert.doesNotMatch(c, /gh auth/, 'default install commands must keep gh auth separate');
       assert.doesNotMatch(c, /env -u/, 'default install commands must not unset auth env vars');
+      assert.doesNotMatch(c, /-C ~(\s|$)/, 'install commands must never extract directly into ~');
     }
 
     // Atomic fallback steps run cleanly one by one and fail closed on bad hash
@@ -3148,6 +3150,7 @@ test('buildPinnedBundleCommand generates ultra-short verified commands for short
       assert.doesNotMatch(s.command, /<<</);
       assert.doesNotMatch(s.command, /gh auth/);
       assert.doesNotMatch(s.command, /env -u/);
+      assert.doesNotMatch(s.command, /-C ~(\s|$)/);
     }
     const runStep = (cmd: string) =>
       new Promise<string>((resolve, reject) => {
@@ -3164,7 +3167,7 @@ test('buildPinnedBundleCommand generates ultra-short verified commands for short
     for (const s of steps) {
       await runStep(s.command);
     }
-    assert.equal(fs.existsSync(path.join(stepHome, '.local', 'bin', 'pin-cli')), true);
+    assert.equal(fs.existsSync(path.join(stepHome, '.local', 'agct', '.local', 'bin', 'pin-cli')), true);
     assert.equal(fs.existsSync(path.join(stepHome, '.cache', 'agct', 'full.tgz')), false);
   } finally {
     await srv.close();
