@@ -336,6 +336,61 @@ export function buildUniversalInstallCommand(
   return `U=${bundleBase} B=~/.local/bin C=${cacheDir} X=-linux-x86_64.tar.gz;mkdir -p ${mkdirTargets}&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&read R F<<<"$(awk -v h=${bundleTier}-home$X -v l=${bundleTier}$X '{sub(/^\\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}'<<<"$S")"&&[ "$R" ]&&${installOrSkip}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
 }
 
+export type BundleManifestLayout = 'short-home' | 'home' | 'legacy';
+
+export interface PinnedBundleOptions {
+  bundleFile: string;
+  sha256: string;
+  layout: BundleManifestLayout;
+  bundleBaseUrl?: string;
+  includeGhAuth?: boolean;
+}
+
+export const GHCR_IMAGE_BASE = 'ghcr.io/kohama13135/antigravity-cloud-tools';
+
+export function buildPinnedBundleCommand(
+  opts: InstallCommandOptions,
+  pinned: PinnedBundleOptions,
+): string | null {
+  const sha = pinned.sha256.trim().toLowerCase();
+  const file = pinned.bundleFile.trim();
+  if (!/^[0-9a-f]{64}$/.test(sha)) return null;
+  if (!/^[A-Za-z0-9._-]+\.(tar\.gz|tgz)$/.test(file) || file.includes('..')) {
+    return null;
+  }
+
+  const rawBase = (pinned.bundleBaseUrl || REPO_BUNDLE_BASE).replace(/\/+$/, '');
+  if (!/^https:\/\/[A-Za-z0-9._:/-]+$|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/[A-Za-z0-9._/-]*)?$/.test(rawBase)) {
+    return null;
+  }
+
+  const isCwd = opts.downloadTarget === 'cwd';
+  const filePath = isCwd ? `./${file}` : `~/.cache/agct/${file}`;
+  const fileExpr = '"$F"';
+  const url = `${rawBase}/${file}`;
+  const includeGhAuth = pinned.includeGhAuth ?? false;
+
+  if (pinned.layout === 'short-home' || pinned.layout === 'home') {
+    const mkdirPart = isCwd ? '' : 'mkdir -p ~/.cache/agct&&';
+    const cleanup = opts.useCache ? '' : `&&rm ${fileExpr}`;
+    const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
+    return `F=${filePath};${mkdirPart}curl -fsSL ${url} -o ${fileExpr}&&sha256sum -c -<<<"${sha}  $F"&&tar -xzf ${fileExpr} -C ~${cleanup}&&export PATH=~/.local/bin:$PATH${ghPart}`;
+  }
+
+  const mkdirTargets = isCwd ? '"$B"' : '~/.cache/agct "$B"';
+  const skillMove = opts.withSkill
+    ? '&&([ ! -f "$M/SKILL.md" ]||(mkdir -p ~/.agents/skills/cloud-token-tools&&mv "$M/SKILL.md" ~/.agents/skills/cloud-token-tools/))'
+    : '';
+  const cleanup = opts.useCache ? '&&rm -rf "$M"' : `&&rm -rf "$M" ${fileExpr}`;
+  const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
+  return `B=~/.local/bin F=${filePath} L=~/.local/lib/ai-kit M=$B/.bundle-meta;mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o ${fileExpr}&&sha256sum -c -<<<"${sha}  $F"&&tar -xzf ${fileExpr} -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
+}
+
+export function buildDockerRunCommand(opts: Pick<InstallCommandOptions, 'mode'>): string {
+  const tier = resolveBundleTier(opts.mode);
+  return `docker run --rm -it -v "$PWD":/work -w /work ${GHCR_IMAGE_BASE}:${tier}`;
+}
+
 export interface AgctBootstrapOptions {
   includeGhAuth?: boolean;
   verify?: boolean;

@@ -1,0 +1,9 @@
+{
+  "name": "antigravity-cloud-tools (full)",
+  "image": "ghcr.io/kohama13135/antigravity-cloud-tools:full",
+  "remoteUser": "root",
+  "remoteEnv": {
+    "PATH": "/root/.local/bin:${containerEnv:PATH}"
+  },
+  "postStartCommand": "agct doctor"
+}

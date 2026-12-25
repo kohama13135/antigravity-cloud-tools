@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Copy, Plus, RotateCcw, Search, Terminal } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Copy, Plus, RefreshCw, RotateCcw, Search, Terminal } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   CATEGORY_META,
@@ -11,10 +11,13 @@ import {
   buildAgctBootstrapCommand,
   buildBundleDirectSteps,
   buildCompactBundleCommand,
+  buildDockerRunCommand,
   buildOneLinerCommand,
+  buildPinnedBundleCommand,
   buildSafeStepCommands,
   buildUniversalInstallCommand,
   type BundleLayout,
+  type BundleManifestLayout,
   type DeliveryMode,
   type DownloadTarget,
   type InstallMode,
@@ -156,7 +159,26 @@ export function InstallBuilder({
   const [compactVerify, setCompactVerify] = useState(true);
   const [compactGhAuth, setCompactGhAuth] = useState(false);
   const [showAdvancedModes, setShowAdvancedModes] = useState(false);
+  const [showContainerMode, setShowContainerMode] = useState(false);
   const [showStepBreakdown, setShowStepBreakdown] = useState(false);
+  const [preferPinned, setPreferPinned] = useState(true);
+  const [manifestRefreshTick, setManifestRefreshTick] = useState(0);
+  const [manifestState, setManifestState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    tier: string;
+    bundleFile: string;
+    bundleBase: string;
+    layout: BundleManifestLayout;
+    sha256: string;
+    error?: string;
+  }>({
+    status: 'idle',
+    tier: '',
+    bundleFile: '',
+    bundleBase: '',
+    layout: 'legacy',
+    sha256: '',
+  });
   const [copied, setCopied] = useState(false);
   const [copiedStep, setCopiedStep] = useState<string | null>(null);
 
@@ -233,6 +255,71 @@ export function InstallBuilder({
         includeGhAuth: compactGhAuth,
       }),
     [cmdOptions, compactGhAuth],
+  );
+  const manifestTier = mode === 'ai-studio' ? 'slim' : mode === 'only' ? 'full' : mode;
+  useEffect(() => {
+    if (platform !== 'linux' || effectiveDeliveryMode !== 'universal') return;
+    const ctrl = new AbortController();
+    setManifestState((prev) => ({ ...prev, status: 'loading', error: undefined }));
+    const qs = `tier=${encodeURIComponent(manifestTier)}${manifestRefreshTick > 0 ? '&refresh=1' : ''}`;
+    fetch(`/api/bundle-manifest?${qs}`, { signal: ctrl.signal })
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          tier?: string;
+          bundleFile?: string;
+          bundleBase?: string;
+          layout?: BundleManifestLayout;
+          sha256?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.ok || !data.sha256 || !data.bundleFile || !data.layout) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        setManifestState({
+          status: 'ready',
+          tier: data.tier || manifestTier,
+          bundleFile: data.bundleFile,
+          bundleBase: data.bundleBase || '',
+          layout: data.layout,
+          sha256: data.sha256,
+        });
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return;
+        setManifestState({
+          status: 'error',
+          tier: manifestTier,
+          bundleFile: '',
+          bundleBase: '',
+          layout: 'legacy',
+          sha256: '',
+          error: err instanceof Error ? err.message : 'Lookup failed',
+        });
+      });
+    return () => ctrl.abort();
+  }, [platform, effectiveDeliveryMode, manifestTier, manifestRefreshTick]);
+
+  const pinnedCommand = useMemo(() => {
+    if (manifestState.status !== 'ready' || manifestState.tier !== manifestTier) {
+      return null;
+    }
+    return buildPinnedBundleCommand(cmdOptions, {
+      bundleFile: manifestState.bundleFile,
+      sha256: manifestState.sha256,
+      layout: manifestState.layout,
+      bundleBaseUrl: manifestState.bundleBase || undefined,
+      includeGhAuth: compactGhAuth,
+    });
+  }, [cmdOptions, compactGhAuth, manifestState, manifestTier]);
+
+  const showingPinned = preferPinned && Boolean(pinnedCommand);
+  const displayedUniversalCommand = showingPinned && pinnedCommand ? pinnedCommand : universalCommand;
+  const dockerRunCommand = useMemo(() => buildDockerRunCommand({ mode }), [mode]);
+  const devcontainerSnippet = useMemo(
+    () =>
+      `{"name":"antigravity-cloud-tools (${manifestTier})","image":"ghcr.io/kohama13135/antigravity-cloud-tools:${manifestTier}","remoteUser":"root","postStartCommand":"agct doctor"}`,
+    [manifestTier],
   );
   const command = useMemo(() => buildOneLinerCommand(cmdOptions), [cmdOptions]);
   const safeSteps = useMemo(() => buildSafeStepCommands(cmdOptions), [cmdOptions]);
@@ -711,9 +798,35 @@ export function InstallBuilder({
               <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 text-xs">
                 <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
                   <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>とりあえずこれ1本（自動判定・最新時スキップ・SHA256検証）</span>
+                  <span>
+                    {showingPinned
+                      ? `これ1本・最短ハッシュ固定版（${displayedUniversalCommand.length}文字 · SHA256検証）`
+                      : `これ1本で完結（${displayedUniversalCommand.length}文字 · 自動判定・最新時スキップ）`}
+                  </span>
                 </span>
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {pinnedCommand && (
+                    <button
+                      type="button"
+                      onClick={() => setPreferPinned((v) => !v)}
+                      className="px-2 py-0.5 text-[11px] font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {preferPinned ? '自動判定版に切替' : '最短ハッシュ固定版へ'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setManifestRefreshTick((n) => n + 1)}
+                    disabled={manifestState.status === 'loading'}
+                    title="最新の SHA256 ハッシュを再取得"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] text-slate-300 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${manifestState.status === 'loading' ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>{manifestState.status === 'loading' ? '取得中' : 'SHA更新'}</span>
+                  </button>
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer whitespace-nowrap">
                     <input
                       type="checkbox"
@@ -725,7 +838,7 @@ export function InstallBuilder({
                   </label>
                   <button
                     type="button"
-                    onClick={() => handleCopyStep('universal', universalCommand)}
+                    onClick={() => handleCopyStep('universal', displayedUniversalCommand)}
                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium text-white bg-teal-700 hover:bg-teal-600 transition-colors whitespace-nowrap shrink-0"
                   >
                     {copiedStep === 'universal' ? (
@@ -738,30 +851,46 @@ export function InstallBuilder({
                 </div>
               </div>
               <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
-                {universalCommand}
+                {displayedUniversalCommand}
               </pre>
               <div className="px-4 py-2 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
-                使い分け不要：現行バンドルで今すぐ動き、Home直展開バンドル公開後は自動でそちらへ切り替わります。2回目以降はSHA256一致で即スキップし、厳格なLinux実行ポリシーも通過します。
+                {showingPinned
+                  ? `取得元: ${manifestState.bundleFile}（sha256: ${manifestState.sha256.slice(0, 12)}…）。SHA256SUMS取得・awk解析なし1往復で検証展開します（${manifestState.layout === 'legacy' ? 'Home直展開バンドル公開後は自動でさらに短縮されます' : '後処理ゼロのHome直展開'}）。`
+                  : '使い分け不要：現行バンドルで今すぐ動き、Home直展開バンドル公開後は自動で切り替わります。2回目以降はSHA256一致で即スキップし、厳格なLinux実行ポリシーも通過します。'}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setShowAdvancedModes((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
-              >
-                {showAdvancedModes ? (
-                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>
-                  {showAdvancedModes
-                    ? '詳細オプション・別方式を閉じる'
-                    : '詳細オプション・別方式を切り替える（agct / ステップ別 / install.sh）'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setShowContainerMode((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:text-teal-950 transition-colors"
+                >
+                  {showContainerMode ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>コマンド0文字で使う（GHCRイメージ / Dev Container）</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedModes((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
+                >
+                  {showAdvancedModes ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {showAdvancedModes
+                      ? '詳細オプションを閉じる'
+                      : '詳細オプション・別方式'}
+                  </span>
+                </button>
+              </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                 <span>導入後（Homeバンドル時）:</span>
                 {['agct update', 'agct auth', 'agct doctor'].map((c) => (
@@ -777,6 +906,38 @@ export function InstallBuilder({
                 ))}
               </div>
             </div>
+
+            {showContainerMode && (
+              <div className="border border-slate-200 bg-slate-50 rounded-md p-3.5 space-y-2.5">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  GitHub Actions で事前ビルドしたコンテナイメージを使えば、起動した瞬間から全ツール・<code className="font-mono text-slate-800">agct</code>・<code className="font-mono text-slate-800">PATH</code> が揃います（<code className="font-mono text-slate-800">main</code> 反映後に公開）。
+                </p>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
+                    <span className="overflow-x-auto">{dockerRunCommand}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyStep('docker-run', dockerRunCommand)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-sans whitespace-nowrap shrink-0"
+                    >
+                      {copiedStep === 'docker-run' ? <Check className="w-3 h-3 text-teal-400" /> : <Copy className="w-3 h-3" />}
+                      {copiedStep === 'docker-run' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
+                    <span className="overflow-x-auto">{devcontainerSnippet}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyStep('devcontainer', devcontainerSnippet)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-sans whitespace-nowrap shrink-0"
+                    >
+                      {copiedStep === 'devcontainer' ? <Check className="w-3 h-3 text-teal-400" /> : <Copy className="w-3 h-3" />}
+                      {copiedStep === 'devcontainer' ? 'Copied' : 'devcontainer.json'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ) : platform === 'linux' && effectiveDeliveryMode === 'agct' ? (
           <div className="space-y-3">

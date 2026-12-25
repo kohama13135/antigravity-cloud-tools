@@ -1,0 +1,95 @@
+name: Publish Pre-baked Cloud Tools Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: 'Tier to build (all, full, core, slim, android-dev, minimal)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - full
+          - core
+          - slim
+          - android-dev
+          - minimal
+      bundle_tag:
+        description: 'Bundle release tag to bake in (e.g. bundles-latest or bundles-YYYYMMDD)'
+        required: false
+        default: 'bundles-latest'
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'docker/Dockerfile.cloud-tools'
+      - '.github/workflows/cloud-tools-image.yml'
+  workflow_run:
+    workflows: ['Build Home-Extractable Bundles']
+    types: [completed]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-matrix:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      tiers: ${{ steps.pick.outputs.tiers }}
+    steps:
+      - id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.tier }}" != "all" ]; then
+            echo 'tiers=["${{ inputs.tier }}"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'tiers=["full","core","slim"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: build-matrix
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: ${{ fromJson(needs.build-matrix.outputs.tiers) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        run: |
+          REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          DATE_TAG="$(date -u +%Y%m%d)"
+          TIER="${{ matrix.tier }}"
+          TAGS="ghcr.io/${REPO}:${TIER},ghcr.io/${REPO}:${TIER}-${DATE_TAG}"
+          if [ "$TIER" = "full" ]; then
+            TAGS="${TAGS},ghcr.io/${REPO}:latest"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.cloud-tools
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            TIER=${{ matrix.tier }}
+            BUNDLE_TAG=${{ inputs.bundle_tag || 'bundles-latest' }}
+          cache-from: type=gha,scope=cloud-tools-${{ matrix.tier }}
+          cache-to: type=gha,mode=max,scope=cloud-tools-${{ matrix.tier }}

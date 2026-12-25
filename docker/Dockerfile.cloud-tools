@@ -2,6 +2,9 @@
 # Build: docker build -f docker/Dockerfile.cloud-tools --build-arg TIER=full -t agct-tools .
 FROM ubuntu:24.04
 
+LABEL org.opencontainers.image.source="https://github.com/kohama13135/antigravity-cloud-tools"
+LABEL org.opencontainers.image.description="Pre-baked Cloud Linux CLI toolkit with antigravity-cloud-tools and agct"
+
 ARG TIER=full
 ARG BUNDLE_TAG=bundles-latest
 

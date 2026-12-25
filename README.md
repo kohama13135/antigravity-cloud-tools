@@ -30,7 +30,8 @@ mkdir -p "$HOME/.local/bin" && curl -fsSL https://raw.githubusercontent.com/koha
 ```
 
 - **Bundled `agct` commands**: `agct setup [tier]` (install + PATH + GitHub auth), `agct update` (instant SHA256 skip when current), `agct auth` (browser OAuth, or non-interactive fine-grained PAT via `AGCT_GH_TOKEN` / `--token-file <path>`, or `--logout`), `agct doctor` (`--json` supported).
-- **Zero-startup Docker image**: `docker build -f docker/Dockerfile.cloud-tools --build-arg TIER=full -t agct-tools .` (also supports pinned `bundles-YYYYMMDD` snapshot tags published by `.github/workflows/home-bundle-release.yml`).
+- **Short-named Home bundles**: `.github/workflows/home-bundle-release.yml` also publishes `<tier>.tgz` aliases (identical to `<tier>-home-linux-x86_64.tar.gz`) in both `bundles-latest` and date-pinned `bundles-YYYYMMDD` releases; the Install Builder workbench fetches `SHA256SUMS.txt` via `/api/bundle-manifest` and emits an ultra-short hash-pinned single-line command automatically.
+- **Zero-command startup (GHCR / Dev Container)**: `.github/workflows/cloud-tools-image.yml` publishes pre-baked images to `ghcr.io/kohama13135/antigravity-cloud-tools:{full,core,slim,latest}` (also usable via `.devcontainer/devcontainer.json`). Local build: `docker build -f docker/Dockerfile.cloud-tools --build-arg TIER=full -t agct-tools .`
 
 ### Android `aarch64` (`antigravity-android` / Termux)
 

@@ -62,6 +62,101 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
+const ALLOWED_BUNDLE_TIERS = new Set(['minimal', 'slim', 'core', 'android-dev', 'full']);
+const BUNDLE_REPO_BASE = 'https://github.com/kohama13135/antigravity-cloud-tools/releases/download';
+const BUNDLE_CACHE_TTL_MS = 5 * 60 * 1000;
+const bundleSumsCache = new Map<string, { text: string; fetchedAt: number }>();
+
+function parseSha256Sums(text: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = /^([0-9a-fA-F]{64})\s+\*?(\S+)$/.exec(line);
+    if (m) {
+      map.set(m[2], m[1].toLowerCase());
+    }
+  }
+  return map;
+}
+
+app.get(
+  '/api/bundle-manifest',
+  wrapHandler(async (req, res) => {
+    const rawTier = asString(req.query.tier, 'full').trim().toLowerCase();
+    const mappedTier = rawTier === 'ai-studio' ? 'slim' : rawTier === 'only' ? 'full' : rawTier;
+    if (!ALLOWED_BUNDLE_TIERS.has(mappedTier)) {
+      res.status(400).json({ ok: false, error: 'Unsupported bundle tier' });
+      return;
+    }
+
+    const rawTag = asString(req.query.tag, 'bundles-latest').trim();
+    const tag = /^bundles-(latest|\d{8})$/.test(rawTag) ? rawTag : 'bundles-latest';
+    const forceRefresh = req.query.refresh === '1';
+
+    const bundleBase = `${BUNDLE_REPO_BASE}/${tag}`;
+    const now = Date.now();
+    let cached = bundleSumsCache.get(tag);
+    if (!cached || forceRefresh || now - cached.fetchedAt > BUNDLE_CACHE_TTL_MS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const upstream = await fetch(`${bundleBase}/SHA256SUMS.txt`, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'antigravity-cloud-tools-workbench' },
+        });
+        if (!upstream.ok) {
+          res.status(502).json({
+            ok: false,
+            error: `Upstream SHA256SUMS.txt returned HTTP ${upstream.status}`,
+          });
+          return;
+        }
+        const text = await upstream.text();
+        cached = { text, fetchedAt: now };
+        bundleSumsCache.set(tag, cached);
+      } catch {
+        res.status(502).json({
+          ok: false,
+          error: 'Could not reach GitHub Releases SHA256SUMS.txt',
+        });
+        return;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const sums = parseSha256Sums(cached.text);
+    const candidates: { file: string; layout: 'short-home' | 'home' | 'legacy' }[] = [
+      { file: `${mappedTier}.tgz`, layout: 'short-home' },
+      { file: `${mappedTier}-home-linux-x86_64.tar.gz`, layout: 'home' },
+      { file: `${mappedTier}-linux-x86_64.tar.gz`, layout: 'legacy' },
+    ];
+    for (const cand of candidates) {
+      const sha256 = sums.get(cand.file);
+      if (sha256) {
+        res.setHeader('Cache-Control', 'public, max-age=60');
+        res.json({
+          ok: true,
+          tier: mappedTier,
+          tag,
+          bundleBase,
+          bundleFile: cand.file,
+          layout: cand.layout,
+          sha256,
+          fetchedAt: new Date(cached.fetchedAt).toISOString(),
+        });
+        return;
+      }
+    }
+
+    res.status(404).json({
+      ok: false,
+      error: `No matching checksum entry found for tier "${mappedTier}" in ${tag}`,
+    });
+  })
+);
+
 app.post(
   '/api/peek-data',
   wrapHandler((req, res) => {

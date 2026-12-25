@@ -2998,6 +2998,136 @@ test('buildUniversalInstallCommand auto-detects legacy vs home bundle, skips dow
   }
 });
 
+test('buildPinnedBundleCommand generates ultra-short verified commands for short-home and legacy bundles, validates inputs strictly, and fails closed on tampering', async () => {
+  const { buildPinnedBundleCommand, buildDockerRunCommand } = await import('./installCommands.ts');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-pinned-'));
+  const testHome = path.join(tmpRoot, 'home');
+  const cwdDir = path.join(tmpRoot, 'cwd');
+  fs.mkdirSync(testHome, { recursive: true });
+  fs.mkdirSync(cwdDir, { recursive: true });
+
+  const shortHomeBuf = makeTarGz({
+    '.local/bin/pin-cli': { content: makeFakeExecutable('pin-cli', '9.0.0-short'), mode: 0o755 },
+    '.local/lib/ai-kit/ai_kit/__init__.py': { content: '# short ai_kit\n' },
+  });
+  const shortHomeSha = crypto.createHash('sha256').update(shortHomeBuf).digest('hex');
+
+  const legacyBuf = makeTarGz({
+    'pin-legacy': { content: makeFakeExecutable('pin-legacy', '1.0.0-leg'), mode: 0o755 },
+    '.bundle-meta/ai_kit/__init__.py': { content: '# leg ai_kit\n' },
+    '.bundle-meta/SKILL.md': { content: '# leg skill\n' },
+  });
+  const legacySha = crypto.createHash('sha256').update(legacyBuf).digest('hex');
+
+  let tamper = false;
+  const srv = await startMockServer({
+    '/full.tgz': (_req, res) => {
+      res.writeHead(200);
+      res.end(tamper ? Buffer.from('corrupted') : shortHomeBuf);
+    },
+    '/full-linux-x86_64.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(legacyBuf);
+    },
+  });
+
+  const baseOpts = {
+    platform: 'linux' as const,
+    mode: 'full' as const,
+    selectedTools: [],
+    ref: '',
+    withSkill: true,
+    fast: false,
+    verify: false,
+    noBundle: false,
+    noGhLogin: false,
+    noPkg: false,
+    noLink: false,
+    force: false,
+    noRc: false,
+    jobs: 'auto' as const,
+    useCache: false,
+    downloadTarget: 'cache' as const,
+  };
+
+  try {
+    // Input validation rejects malformed hashes, path traversal filenames, and unsafe base URLs
+    assert.equal(buildPinnedBundleCommand(baseOpts, { bundleFile: 'full.tgz', sha256: 'not-a-hash', layout: 'short-home' }), null);
+    assert.equal(buildPinnedBundleCommand(baseOpts, { bundleFile: '../evil.tgz', sha256: shortHomeSha, layout: 'short-home' }), null);
+    assert.equal(buildPinnedBundleCommand(baseOpts, { bundleFile: 'full.tgz;rm -rf /', sha256: shortHomeSha, layout: 'short-home' }), null);
+    assert.equal(buildPinnedBundleCommand(baseOpts, { bundleFile: 'full.tgz', sha256: shortHomeSha, layout: 'short-home', bundleBaseUrl: 'http://evil.example' }), null);
+
+    // Production short-home command is drastically shorter than universal fallback
+    const prodShort = buildPinnedBundleCommand(baseOpts, { bundleFile: 'full.tgz', sha256: shortHomeSha, layout: 'short-home' });
+    assert.ok(prodShort);
+    assert.equal(/[\r\n]/.test(prodShort), false);
+    assert.equal(prodShort.length < 340, true, `Expected < 340 chars, got ${prodShort.length}`);
+
+    const runBash = (cmd: string, cwd = cwdDir) =>
+      new Promise<string>((resolve, reject) => {
+        execFile(
+          'bash',
+          ['-c', cmd],
+          { cwd, env: { ...process.env, HOME: testHome }, encoding: 'utf8', timeout: 10000 },
+          (err, stdout, stderr) => {
+            if (err) reject(new Error(`${err.message}\nstdout: ${stdout}\nstderr: ${stderr}`));
+            else resolve(stdout);
+          },
+        );
+      });
+
+    // Real bash execution on short-home bundle succeeds and cleans archive
+    const shortCmd = buildPinnedBundleCommand(baseOpts, {
+      bundleFile: 'full.tgz',
+      sha256: shortHomeSha,
+      layout: 'short-home',
+      bundleBaseUrl: srv.baseUrl,
+    });
+    assert.ok(shortCmd);
+    const out1 = await runBash(`${shortCmd} && pin-cli --version`);
+    assert.match(out1, /pin-cli 9\.0\.0-short/);
+    assert.equal(fs.existsSync(path.join(testHome, '.cache', 'agct', 'full.tgz')), false);
+
+    // Tampered archive MUST fail closed
+    tamper = true;
+    let tamperFailed = false;
+    try {
+      await runBash(shortCmd);
+    } catch {
+      tamperFailed = true;
+    }
+    assert.equal(tamperFailed, true, 'tampered archive must fail closed');
+
+    // Legacy pinned command moves ai_kit & SKILL.md and deletes .bundle-meta & archive
+    const legCmd = buildPinnedBundleCommand(
+      { ...baseOpts, downloadTarget: 'cwd' },
+      {
+        bundleFile: 'full-linux-x86_64.tar.gz',
+        sha256: legacySha,
+        layout: 'legacy',
+        bundleBaseUrl: srv.baseUrl,
+      },
+    );
+    assert.ok(legCmd);
+    fs.writeFileSync(path.join(cwdDir, 'keep.txt'), 'ok');
+    const out2 = await runBash(`${legCmd} && pin-legacy --version`);
+    assert.match(out2, /pin-legacy 1\.0\.0-leg/);
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'lib', 'ai-kit', 'ai_kit', '__init__.py')), true);
+    assert.equal(fs.existsSync(path.join(testHome, '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(testHome, '.local', 'bin', '.bundle-meta')), false);
+    assert.equal(fs.existsSync(path.join(cwdDir, 'keep.txt')), true);
+    assert.equal(fs.existsSync(path.join(cwdDir, 'full-linux-x86_64.tar.gz')), false);
+
+    // Docker helper maps ai-studio -> slim
+    assert.match(buildDockerRunCommand({ mode: 'ai-studio' }), /ghcr\.io\/kohama13135\/antigravity-cloud-tools:slim$/);
+    assert.match(buildDockerRunCommand({ mode: 'full' }), /ghcr\.io\/kohama13135\/antigravity-cloud-tools:full$/);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

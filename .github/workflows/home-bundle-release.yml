@@ -55,6 +55,15 @@ jobs:
               rm -rf "$TEST_HOME"
 
               UPLOAD_FILES+=("${WORK_DIR}/${home_bundle}")
+
+              # Publish short alias (<tier>.tgz) for ultra-short hash-pinned commands
+              short_bundle="${tier}.tgz"
+              cp "${WORK_DIR}/${home_bundle}" "${WORK_DIR}/${short_bundle}"
+              short_sha="$(sha256sum "${WORK_DIR}/${short_bundle}" | awk '{print $1}')"
+              awk -v f="$short_bundle" '$2 != f && $2 != ("*" f)' "${WORK_DIR}/SHA256SUMS.txt" > "${WORK_DIR}/sums.tmp"
+              printf '%s  %s\n' "$short_sha" "$short_bundle" >> "${WORK_DIR}/sums.tmp"
+              mv "${WORK_DIR}/sums.tmp" "${WORK_DIR}/SHA256SUMS.txt"
+              UPLOAD_FILES+=("${WORK_DIR}/${short_bundle}")
             fi
           done
 
