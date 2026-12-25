@@ -2092,6 +2092,113 @@ test('Audit regression: verified bundle mode fails closed when SHA256SUMS entry 
   }
 });
 
+test('install.sh avoids /tmp for TMP_DIR by using same-FS BIN_PREFIX, cleans up on exit, and reports TMP_NOEXEC/BIN_NOEXEC', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-notmp-'));
+  const binPrefix = path.join(tmpHome, '.local');
+  const binDir = path.join(binPrefix, 'bin');
+  const libDir = path.join(binPrefix, 'lib', 'ai-kit');
+
+  const checkRes = await runInstall(['--check'], {
+    HOME: tmpHome,
+    BIN_DIR: binDir,
+    LIB_DIR: libDir,
+  });
+  assert.equal(checkRes.exitCode, 0, checkRes.stderr);
+  assert.match(checkRes.stdout, /TMP_NOEXEC=(yes|no)/);
+  assert.match(checkRes.stdout, /BIN_NOEXEC=(yes|no)/);
+
+  const customTar = makeTarGz({
+    'bin/code-outline': { content: makeFakeExecutable('code-outline', '1.0.0'), mode: 0o755 },
+    ...makeAiKitFiles('ai_kit'),
+  });
+  const srv = await startMockServer({
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/custom-tools.tar.gz': (_req, res) => {
+      res.writeHead(200);
+      res.end(customTar);
+    },
+    '/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest/urls.tsv': (_req, res) => {
+      res.writeHead(200);
+      res.end('\n');
+    },
+  });
+
+  try {
+    // Point TMPDIR at a nonexistent path so resolver uses BIN_PREFIX; verify no leftover .antigravity-tmp.* dirs
+    const res = await runInstall(['--only', 'nonexistent-tool-skip-check'], {
+      HOME: tmpHome,
+      TMPDIR: path.join(tmpHome, 'does-not-exist'),
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    const leftovers = fs
+      .readdirSync(binPrefix)
+      .filter((name) => name.startsWith('.antigravity-tmp.'));
+    assert.equal(leftovers.length, 0, `Expected no leftover tmp dirs, found: ${leftovers.join(', ')}`);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('installCommands emits newline-free 1-line safe steps, separates --no-gh-login, and sanitizes unsafe git refs', async () => {
+  const { buildOneLinerCommand, buildSafeStepCommands, sanitizeGitRef } = await import('./installCommands.ts');
+  assert.equal(sanitizeGitRef('main; rm -rf /'), '');
+  assert.equal(sanitizeGitRef('../evil'), '');
+  assert.equal(sanitizeGitRef('v1.2.3-rc_1'), 'v1.2.3-rc_1');
+
+  const steps = buildSafeStepCommands({
+    platform: 'linux',
+    mode: 'full',
+    selectedTools: [],
+    ref: 'main; touch /tmp/x',
+    withSkill: false,
+    fast: false,
+    verify: false,
+    noBundle: false,
+    noGhLogin: false,
+    noPkg: false,
+    noLink: false,
+    force: false,
+    noRc: false,
+    jobs: 'auto',
+    useCache: false,
+    downloadTarget: 'cache',
+  });
+
+  assert.equal(steps.length, 4);
+  for (const s of steps) {
+    assert.equal(/[\r\n]/.test(s.command), false, `Step ${s.id} must be single-line`);
+    assert.doesNotMatch(s.command, /touch \/tmp\/x/);
+  }
+  assert.doesNotMatch(steps[0].command, /\/tmp\//);
+  assert.match(steps[2].command, /--no-gh-login/);
+  assert.match(steps[3].command, /^gh auth login --hostname github\.com --git-protocol https --scopes repo --web && gh auth setup-git$/);
+
+  const oneliner = buildOneLinerCommand({
+    platform: 'linux',
+    mode: 'full',
+    selectedTools: [],
+    ref: 'v0.2.0',
+    withSkill: false,
+    fast: false,
+    verify: false,
+    noBundle: false,
+    noGhLogin: false,
+    noPkg: false,
+    noLink: false,
+    force: false,
+    noRc: false,
+    jobs: 'auto',
+    useCache: false,
+    downloadTarget: 'cwd',
+  });
+  assert.equal(/[\r\n]/.test(oneliner), false);
+  assert.match(oneliner, /\/v0\.2\.0\/install\.sh \| bash -s -- --full --ref v0\.2\.0$/);
+});
+
 
 
 

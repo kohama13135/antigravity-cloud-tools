@@ -7,10 +7,15 @@ import {
   TOOL_CATALOG,
   type ToolCategory,
 } from '../lib/toolCatalog';
-
-type Platform = 'linux' | 'android' | 'windows';
-type InstallMode = 'full' | 'android-dev' | 'core' | 'ai-studio' | 'slim' | 'minimal' | 'only';
-type JobsPreset = 'auto' | '4' | '8' | '12';
+import {
+  buildOneLinerCommand,
+  buildSafeStepCommands,
+  type DeliveryMode,
+  type DownloadTarget,
+  type InstallMode,
+  type InstallPlatform as Platform,
+  type JobsPreset,
+} from '../lib/installCommands';
 
 const JOBS_PRESETS: { id: JobsPreset; label: string }[] = [
   { id: 'auto', label: 'Auto (6–12)' },
@@ -139,7 +144,10 @@ export function InstallBuilder({
   const [noGhLogin, setNoGhLogin] = useState(false);
   const [jobs, setJobs] = useState<JobsPreset>('auto');
   const [useCache, setUseCache] = useState(false);
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('safe-steps');
+  const [downloadTarget, setDownloadTarget] = useState<DownloadTarget>('cache');
   const [copied, setCopied] = useState(false);
+  const [copiedStep, setCopiedStep] = useState<string | null>(null);
 
   const newToolCount = useMemo(
     () => TOOL_CATALOG.filter((t) => t.isNew).length,
@@ -162,47 +170,47 @@ export function InstallBuilder({
     });
   }, [categoryFilter, searchQuery, onlyNewFilter]);
 
-  const command = useMemo(() => {
-    const rawRef = ref.trim();
-    const isSafeRef =
-      rawRef !== '' && /^[A-Za-z0-9._/-]+$/.test(rawRef) && !rawRef.includes('..');
-    const cleanRef = isSafeRef ? rawRef : '';
-    if (platform === 'windows') {
-      const refUrl = cleanRef || 'main';
-      if (!withSkill && !cleanRef) {
-        return 'irm https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.ps1 | iex';
-      }
-      const flags = [withSkill ? '-WithSkill' : '', cleanRef ? `-Ref "${cleanRef}"` : '']
-        .filter(Boolean)
-        .join(' ');
-      return `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/${refUrl}/install.ps1))) ${flags}`.trim();
-    }
+  const cmdOptions = useMemo(
+    () => ({
+      platform,
+      mode,
+      selectedTools,
+      ref,
+      withSkill,
+      fast,
+      verify,
+      noBundle,
+      noGhLogin,
+      noPkg,
+      noLink,
+      force,
+      noRc,
+      jobs,
+      useCache,
+      downloadTarget,
+    }),
+    [
+      platform,
+      mode,
+      selectedTools,
+      ref,
+      withSkill,
+      fast,
+      verify,
+      noBundle,
+      noGhLogin,
+      noPkg,
+      noLink,
+      force,
+      noRc,
+      jobs,
+      useCache,
+      downloadTarget,
+    ],
+  );
 
-    const args: string[] = [];
-    if (mode === 'only') {
-      args.push(`--only ${selectedTools.length ? selectedTools.join(',') : 'fzf,ouch,xh,dust'}`);
-    } else {
-      args.push(`--${mode}`);
-    }
-    if (platform === 'linux') {
-      if (mode === 'ai-studio' && verify) args.push('--verify');
-      if (mode !== 'ai-studio' && fast) args.push('--fast');
-      if (noBundle) args.push('--no-bundle');
-      if (noGhLogin) args.push('--no-gh-login');
-    } else if (platform === 'android') {
-      if (noPkg) args.push('--no-pkg');
-      if (noLink) args.push('--no-link');
-    }
-    if (force) args.push('--force');
-    if (noRc) args.push('--no-rc');
-    if (useCache) args.push('--cache');
-    if (jobs !== 'auto') args.push(`--jobs ${jobs}`);
-    if (withSkill) args.push('--with-skill');
-    if (cleanRef) args.push(`--ref ${cleanRef}`);
-
-    const urlRef = cleanRef || 'main';
-    return `curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/${urlRef}/install.sh | bash -s -- ${args.join(' ')}`;
-  }, [platform, mode, selectedTools, ref, withSkill, fast, verify, noBundle, noGhLogin, noPkg, noLink, force, noRc, jobs, useCache]);
+  const command = useMemo(() => buildOneLinerCommand(cmdOptions), [cmdOptions]);
+  const safeSteps = useMemo(() => buildSafeStepCommands(cmdOptions), [cmdOptions]);
 
   const toggleTool = (tool: string, switchToOnly = false) => {
     setSelectedTools((prev) =>
@@ -228,6 +236,14 @@ export function InstallBuilder({
     await navigator.clipboard.writeText(command);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleCopyStep = async (stepId: string, stepCommand: string) => {
+    await navigator.clipboard.writeText(stepCommand);
+    setCopiedStep(stepId);
+    setTimeout(() => {
+      setCopiedStep((cur) => (cur === stepId ? null : cur));
+    }, 1800);
   };
 
   return (
@@ -493,37 +509,173 @@ export function InstallBuilder({
           </label>
         )}
 
-        <div className="max-w-xs">
-          <label className="block text-xs font-medium text-slate-600 mb-1" htmlFor="git-ref">
-            Pin branch or release tag (optional)
-          </label>
-          <input
-            id="git-ref"
-            type="text"
-            value={ref}
-            onChange={(e) => setRef(e.target.value)}
-            placeholder="e.g. v0.1.0"
-            className="w-full px-3 py-1.5 text-sm font-mono border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
-          />
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-xs w-full sm:w-auto">
+            <label className="block text-xs font-medium text-slate-600 mb-1" htmlFor="git-ref">
+              Pin branch or release tag (optional)
+            </label>
+            <input
+              id="git-ref"
+              type="text"
+              value={ref}
+              onChange={(e) => setRef(e.target.value)}
+              placeholder="e.g. v0.1.0"
+              className="w-full px-3 py-1.5 text-sm font-mono border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
+            />
+          </div>
+
+          {platform !== 'windows' && (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMode('safe-steps')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                    deliveryMode === 'safe-steps'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  安全ステップ形式（1行ずつ）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeliveryMode('oneliner')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                    deliveryMode === 'oneliner'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  標準ワンライナー
+                </button>
+              </div>
+
+              {deliveryMode === 'safe-steps' && (
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+                  <button
+                    type="button"
+                    onClick={() => setDownloadTarget('cache')}
+                    className={`px-2.5 py-1.5 text-xs font-mono rounded whitespace-nowrap shrink-0 transition-colors ${
+                      downloadTarget === 'cache'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    ~/.cache
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDownloadTarget('cwd')}
+                    className={`px-2.5 py-1.5 text-xs font-mono rounded whitespace-nowrap shrink-0 transition-colors ${
+                      downloadTarget === 'cwd'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    ./install.sh
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-2 border-b border-slate-800 text-xs text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
-              {platform === 'windows' ? 'powershell' : 'bash'}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              {copied ? <Check className="w-3.5 h-3.5 text-teal-400" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? 'Copied' : 'Copy command'}
-            </button>
+        {platform !== 'windows' && deliveryMode === 'safe-steps' ? (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              改行消失によるコマンド連結（<code className="font-mono text-slate-800">--fullexport</code>・<code className="font-mono text-slate-800">/tmp/install.shbash</code> 等）や <code className="font-mono text-slate-800">/tmp</code> 実行制限を避けるため、各ステップを改行なしの1行ずつ個別コピーできます。
+            </p>
+            {safeSteps.map((step) => (
+              <div
+                key={step.id}
+                className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-slate-300 font-medium">
+                    <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{step.label}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyStep(step.id, step.command)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {copiedStep === step.id ? (
+                      <Check className="w-3.5 h-3.5 text-teal-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedStep === step.id ? 'Copied' : 'Copy 1-line'}
+                  </button>
+                </div>
+                <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+                  {step.command}
+                </pre>
+                <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
+                  {step.note}
+                </div>
+              </div>
+            ))}
+
+            <div className="border border-slate-200 bg-slate-50 rounded-md p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800">
+                  ダウンロードは成功したがインストールで拒否される場合の切り分け
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMode('core')}
+                    className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    --core で試す
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('slim')}
+                    className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    --slim で試す
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNoBundle(true)}
+                    className="px-2 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-slate-300 rounded whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    --no-bundle をオン
+                  </button>
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2 text-xs text-slate-600 leading-relaxed">
+                <div>
+                  <span className="font-medium text-slate-800">1. /tmp 制限 (noexec)</span>：Step 1 で <code className="font-mono text-slate-800">~/.cache</code> や <code className="font-mono text-slate-800">./install.sh</code> を使い、最新版 <code className="font-mono text-slate-800">install.sh</code> が内部作業領域も <code className="font-mono text-slate-800">BIN_DIR</code> と同一FSへ退避します。
+                </div>
+                <div>
+                  <span className="font-medium text-slate-800">2. 実行ポリシー拒否</span>：まず Step 3 の <code className="font-mono text-slate-800">--no-gh-login</code> で認証処理を分離し、必要に応じて軽量ティア（<code className="font-mono text-slate-800">--core</code> / <code className="font-mono text-slate-800">--slim</code>）や <code className="font-mono text-slate-800">git clone</code> 経由で切り分けます。
+                </div>
+              </div>
+            </div>
           </div>
-          <pre className="p-4 text-xs leading-relaxed font-mono overflow-x-auto">{command}</pre>
-        </div>
+        ) : (
+          <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-2 border-b border-slate-800 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                {platform === 'windows' ? 'powershell' : 'bash'}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-teal-400" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? 'Copied' : 'Copy command'}
+              </button>
+            </div>
+            <pre className="p-4 text-xs leading-relaxed font-mono overflow-x-auto">{command}</pre>
+          </div>
+        )}
       </div>
 
       {/* Unified Searchable Tool Catalog */}

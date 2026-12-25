@@ -778,6 +778,53 @@ setup_github_auth() {
   fi
 }
 
+is_path_noexec() {
+  local target="$1"
+  [ -r /proc/mounts ] || return 1
+  local best_mp="" best_opts="" mp opts
+  while read -r _ mp _ opts _; do
+    if [ "$mp" = "/" ]; then
+      if [ "${#mp}" -ge "${#best_mp}" ]; then
+        best_mp="$mp"
+        best_opts="$opts"
+      fi
+    else
+      case "$target" in
+        "$mp"|"$mp"/*)
+          if [ "${#mp}" -ge "${#best_mp}" ]; then
+            best_mp="$mp"
+            best_opts="$opts"
+          fi
+          ;;
+      esac
+    fi
+  done < /proc/mounts
+  case ",${best_opts}," in
+    *,noexec,*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+resolve_exec_tmp_dir() {
+  # Honor explicit TMPDIR override when writable and executable
+  if [ -n "${TMPDIR:-}" ] && [ -d "${TMPDIR}" ] && [ -w "${TMPDIR}" ]; then
+    if ! is_path_noexec "${TMPDIR%/}"; then
+      mktemp -d "${TMPDIR%/}/.antigravity-tmp.XXXXXX"
+      return $?
+    fi
+  fi
+  # Default to same filesystem as BIN_DIR to avoid /tmp noexec or sandbox execution denials
+  if [ -d "$BIN_PREFIX" ] && [ -w "$BIN_PREFIX" ] && ! is_path_noexec "$BIN_PREFIX"; then
+    mktemp -d "${BIN_PREFIX}/.antigravity-tmp.XXXXXX"
+    return $?
+  fi
+  if [ -d "$BIN_DIR" ] && [ -w "$BIN_DIR" ] && ! is_path_noexec "$BIN_DIR"; then
+    mktemp -d "${BIN_DIR}/.antigravity-tmp.XXXXXX"
+    return $?
+  fi
+  mktemp -d
+}
+
 if [ "$CHECK_ONLY" -eq 1 ]; then
   echo "PLATFORM=${PLATFORM_LABEL}"
   echo "BIN_DIR=${BIN_DIR}"
@@ -821,6 +868,16 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
         echo "GITHUB_GIT_CRED=missing"
       fi
     fi
+  fi
+  if is_path_noexec "/tmp"; then
+    echo "TMP_NOEXEC=yes"
+  else
+    echo "TMP_NOEXEC=no"
+  fi
+  if is_path_noexec "$BIN_DIR"; then
+    echo "BIN_NOEXEC=yes"
+  else
+    echo "BIN_NOEXEC=no"
   fi
   exit 0
 fi
@@ -969,7 +1026,7 @@ mkdir -p "$BIN_DIR" "$LIB_DIR"
 export PATH="${BIN_DIR}:${PATH}"
 update_shell_profiles
 
-TMP_DIR="$(mktemp -d)"
+TMP_DIR="$(resolve_exec_tmp_dir)"
 STAGING_DIR=""
 cleanup() {
   local rc=$?
