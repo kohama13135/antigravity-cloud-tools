@@ -766,11 +766,14 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 def cmd_doctor(args: argparse.Namespace) -> int:
     bin_dir = Path(args.bin_dir).expanduser()
     lib_dir = Path(args.lib_dir).expanduser()
-    if bin_dir == DEFAULT_BIN_DIR and not bin_dir.is_dir():
+    if bin_dir == DEFAULT_BIN_DIR and "BIN_DIR" not in os.environ:
         self_bin = Path(__file__).resolve().parent
-        if self_bin.is_dir():
+        if self_bin.is_dir() and (
+            not bin_dir.is_dir()
+            or (self_bin != bin_dir and (self_bin.parent / "lib" / "ai-kit").is_dir())
+        ):
             bin_dir = self_bin
-            if lib_dir == DEFAULT_LIB_DIR:
+            if lib_dir == DEFAULT_LIB_DIR and "LIB_DIR" not in os.environ:
                 lib_dir = self_bin.parent / "lib" / "ai-kit"
 
     tools: list[str] = []

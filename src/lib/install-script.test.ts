@@ -2580,6 +2580,14 @@ esac
     assert.match(out, /AI_KIT=ok/);
     assert.match(out, /ON_PATH=yes/);
     assert.match(out, /GITHUB_GIT_CRED=ok/);
+    assert.match(out, new RegExp(`BIN_DIR=${path.join(testHome, '.local', 'agct', '.local', 'bin').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    fs.mkdirSync(path.join(testHome, '.local', 'bin'), { recursive: true });
+    const docWithExistingLocalBin = execFileSync(
+      'python3',
+      [path.join(testHome, '.local', 'agct', '.local', 'bin', 'agct'), 'doctor'],
+      { env: { ...process.env, HOME: testHome, BIN_DIR: undefined, PATH: `${path.join(testHome, '.local', 'agct', '.local', 'bin')}:${shimDir}:${process.env.PATH ?? '/usr/bin:/bin'}` }, encoding: 'utf8' },
+    );
+    assert.match(docWithExistingLocalBin, new RegExp(`BIN_DIR=${path.join(testHome, '.local', 'agct', '.local', 'bin').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     assert.equal(fs.existsSync(path.join(testHome, '.local', 'agct', '.local', 'bin', '.bundle-meta')), false);
     assert.equal(fs.existsSync(path.join(testHome, '.local', 'agct', '.agents', 'skills', 'cloud-token-tools', 'SKILL.md')), true);
     assert.equal(fs.existsSync(path.join(runDir, 'full-home-linux-x86_64.tar.gz')), false);
