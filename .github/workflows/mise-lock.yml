@@ -1,0 +1,88 @@
+name: Verify and Update mise.lock
+
+on:
+  pull_request:
+    paths:
+      - 'mise.toml'
+      - 'mise.lock'
+      - '.github/workflows/mise-lock.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'mise.toml'
+      - '.github/workflows/mise-lock.yml'
+  schedule:
+    # Weekly Monday 03:00 UTC refresh
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mise-lock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          install: false
+
+      - name: Validate mise.toml schema and lock resolution
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import tomllib, pathlib; d = tomllib.loads(pathlib.Path("mise.toml").read_text()); assert d.get("settings", {}).get("lockfile") is True; assert not any("ubi:" in k for k in d.get("tools", {}))'
+          mise config explain --file mise.toml >/dev/null
+          HAD_LOCK=0
+          [ -f mise.lock ] && HAD_LOCK=1
+          MISE_CONFIG_FILE=mise.toml mise lock --platform linux-x64,linux-arm64
+          if [ "$HAD_LOCK" -eq 1 ]; then
+            git diff --exit-code mise.lock || {
+              echo "ERROR: mise.lock is out of date. Run 'MISE_CONFIG_FILE=mise.toml mise lock --platform linux-x64,linux-arm64' and commit the result." >&2
+              exit 1
+            }
+          fi
+
+  update:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          install: false
+
+      - name: Validate mise.toml and update mise.lock
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import tomllib, pathlib; d = tomllib.loads(pathlib.Path("mise.toml").read_text()); assert d.get("settings", {}).get("lockfile") is True; assert not any("ubi:" in k for k in d.get("tools", {}))'
+          mise config explain --file mise.toml >/dev/null
+          MISE_CONFIG_FILE=mise.toml mise lock --platform linux-x64,linux-arm64
+
+      - name: Commit updated mise.lock if changed
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain mise.lock)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add mise.lock
+            git commit -m "chore(mise): update mise.lock"
+            git push
+          fi

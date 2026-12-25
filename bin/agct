@@ -40,10 +40,35 @@ DEFAULT_SKILL_DIR = Path(
     os.environ.get("SKILL_DIR") or Path.home() / ".agents" / "skills" / "cloud-token-tools"
 )
 DEFAULT_CACHE_DIR = Path(os.environ.get("AGCT_CACHE_DIR") or Path.home() / ".cache" / "agct")
+DEFAULT_MISE_URL = (
+    os.environ.get("AGCT_MISE_URL")
+    or "https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/mise.toml"
+)
 GH_HOST = "github.com"
 VALID_TIERS = ("minimal", "slim", "core", "android-dev", "full")
 PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"'
 USER_AGENT = os.environ.get("CURL_USER_AGENT") or "agct/1.0"
+
+
+def _detect_py_zstd() -> str | None:
+    for mod in ("compression.zstd", "zstandard", "pyzstd"):
+        try:
+            __import__(mod)
+            return mod
+        except ImportError:
+            continue
+    return None
+
+
+def _detect_host_tools(bin_dir: Path | None = None) -> dict[str, str | None]:
+    return {
+        "zstd": shutil.which("zstd"),
+        "ouch": shutil.which("ouch"),
+        "py_zstd": _detect_py_zstd(),
+        "aria2c": shutil.which("aria2c"),
+        "mise": shutil.which("mise"),
+        "gh": _which_gh(bin_dir or DEFAULT_BIN_DIR),
+    }
 
 
 def _normalize_tier(raw: str) -> str:
@@ -117,34 +142,158 @@ def _parse_sha256sums(text: str) -> dict[str, str]:
     return result
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(256 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _download_file_sha256(url: str, dest: Path, *, use_aria2c: bool = True, jobs: int = 8) -> str:
+    """Download url to dest using host aria2c when available, falling back to urllib."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    aria2c = shutil.which("aria2c") if use_aria2c else None
+    if aria2c:
+        part_name = f".{dest.name}.aria-{os.getpid()}"
+        part_path = dest.parent / part_name
+        part_path.unlink(missing_ok=True)
+        try:
+            res = subprocess.run(
+                [
+                    aria2c,
+                    "-x", str(max(1, min(jobs, 16))),
+                    "-s", str(max(1, min(jobs, 16))),
+                    "-k", "1M",
+                    "--allow-overwrite=true",
+                    "--auto-file-renaming=false",
+                    "--file-allocation=none",
+                    "--connect-timeout=8",
+                    "--timeout=20",
+                    "--max-tries=3",
+                    "--console-log-level=error",
+                    "--summary-interval=0",
+                    "-d", str(dest.parent),
+                    "-o", part_name,
+                    "--",
+                    url,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if res.returncode == 0 and part_path.is_file() and part_path.stat().st_size > 0:
+                digest = _sha256_file(part_path)
+                os.replace(part_path, dest)
+                return digest
+        except OSError:
+            pass
+        finally:
+            part_path.unlink(missing_ok=True)
+    return _http_download_with_sha256(url, dest)
+
+
+def _decompress_zst_to_tar(archive: Path, out_tar: Path) -> None:
+    """Decompress .tar.zst using host zstd, Python zstd bindings, or ouch."""
+    zstd_bin = shutil.which("zstd")
+    if zstd_bin:
+        with out_tar.open("wb") as out:
+            res = subprocess.run([zstd_bin, "-dc", str(archive)], stdout=out, stderr=subprocess.DEVNULL, check=False)
+        if res.returncode == 0 and out_tar.is_file() and out_tar.stat().st_size > 0:
+            return
+        out_tar.unlink(missing_ok=True)
+
+    py_mod = _detect_py_zstd()
+    if py_mod == "compression.zstd":
+        from compression import zstd as _zstd  # type: ignore[import-not-found]
+        with archive.open("rb") as src, out_tar.open("wb") as out:
+            with _zstd.open(src, "rb") as zf:
+                shutil.copyfileobj(zf, out, length=256 * 1024)
+        return
+    if py_mod == "zstandard":
+        import zstandard  # type: ignore[import-not-found]
+        dctx = zstandard.ZstdDecompressor()
+        with archive.open("rb") as src, out_tar.open("wb") as out:
+            dctx.copy_stream(src, out, write_size=256 * 1024)
+        return
+    if py_mod == "pyzstd":
+        import pyzstd  # type: ignore[import-not-found]
+        with pyzstd.open(archive, "rb") as src, out_tar.open("wb") as out:
+            shutil.copyfileobj(src, out, length=256 * 1024)
+        return
+
+    ouch_bin = shutil.which("ouch")
+    if ouch_bin:
+        tmp_dir = Path(tempfile.mkdtemp(prefix=".agct-ouch-", dir=str(out_tar.parent)))
+        try:
+            res = subprocess.run(
+                [ouch_bin, "decompress", "--yes", str(archive), "--dir", str(tmp_dir)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if res.returncode == 0:
+                candidates = [p for p in tmp_dir.iterdir() if p.is_file() and not p.is_symlink()]
+                if len(candidates) == 1:
+                    os.replace(candidates[0], out_tar)
+                    return
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    raise RuntimeError("No zstd decoder available (install zstd or ouch)")
+
+
+def _safe_extract_tar_obj(tf: tarfile.TarFile, dest_dir: Path) -> None:
+    """Validate and extract tar members, rejecting traversal, special files, and escaping links."""
+    dest_resolved = dest_dir.resolve()
+    members = tf.getmembers()
+    for m in members:
+        if m.isdev() or m.isfifo():
+            raise ValueError(f"Refusing special file in archive: {m.name}")
+        if m.name.startswith("/") or m.name.startswith("\\"):
+            raise ValueError(f"Refusing absolute path in archive: {m.name}")
+        rel = Path(m.name)
+        if ".." in rel.parts:
+            raise ValueError(f"Refusing parent traversal in archive: {m.name}")
+        target = (dest_resolved / rel).resolve()
+        if target != dest_resolved and dest_resolved not in target.parents:
+            raise ValueError(f"Archive path escapes destination: {m.name}")
+        if m.issym() or m.islnk():
+            link_path = Path(m.linkname)
+            if link_path.is_absolute():
+                raise ValueError(f"Refusing absolute symlink in archive: {m.name} -> {m.linkname}")
+            resolved_link = (target.parent / link_path).resolve()
+            if resolved_link != dest_resolved and dest_resolved not in resolved_link.parents:
+                raise ValueError(f"Symlink escapes destination: {m.name} -> {m.linkname}")
+    for m in members:
+        if sys.version_info >= (3, 12):
+            tf.extract(m, path=dest_resolved, filter="data")
+        else:
+            tf.extract(m, path=dest_resolved)
+
+
+def _safe_extract_bundle(archive: Path, dest_dir: Path, stage_parent: Path | None = None) -> None:
+    """Safely extract .tar.gz or .tar.zst (via host zstd/pyzstd/ouch) into dest_dir."""
+    if archive.name.endswith(".tar.zst"):
+        parent = stage_parent or dest_dir.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".agct-unzst-", suffix=".tar", dir=str(parent))
+        os.close(fd)
+        tmp_tar = Path(tmp_name)
+        try:
+            _decompress_zst_to_tar(archive, tmp_tar)
+            with tarfile.open(tmp_tar, "r:") as tf:
+                _safe_extract_tar_obj(tf, dest_dir)
+        finally:
+            tmp_tar.unlink(missing_ok=True)
+        return
+    with tarfile.open(archive, "r:gz") as tf:
+        _safe_extract_tar_obj(tf, dest_dir)
+
+
 def _safe_extract_tar_gz(archive: Path, dest_dir: Path) -> None:
     """Safely extract tar.gz rejecting path traversal, special files, and escaping links."""
-    dest_resolved = dest_dir.resolve()
-    with tarfile.open(archive, "r:gz") as tf:
-        members = tf.getmembers()
-        for m in members:
-            if m.isdev() or m.isfifo():
-                raise ValueError(f"Refusing special file in archive: {m.name}")
-            if m.name.startswith("/") or m.name.startswith("\\"):
-                raise ValueError(f"Refusing absolute path in archive: {m.name}")
-            rel = Path(m.name)
-            if ".." in rel.parts:
-                raise ValueError(f"Refusing parent traversal in archive: {m.name}")
-            target = (dest_resolved / rel).resolve()
-            if target != dest_resolved and dest_resolved not in target.parents:
-                raise ValueError(f"Archive path escapes destination: {m.name}")
-            if m.issym() or m.islnk():
-                link_path = Path(m.linkname)
-                if link_path.is_absolute():
-                    raise ValueError(f"Refusing absolute symlink in archive: {m.name} -> {m.linkname}")
-                resolved_link = (target.parent / link_path).resolve()
-                if resolved_link != dest_resolved and dest_resolved not in resolved_link.parents:
-                    raise ValueError(f"Symlink escapes destination: {m.name} -> {m.linkname}")
-        for m in members:
-            if sys.version_info >= (3, 12):
-                tf.extract(m, path=dest_resolved, filter="data")
-            else:
-                tf.extract(m, path=dest_resolved)
+    _safe_extract_bundle(archive, dest_dir)
 
 
 def _write_portable_ai_kit_wrappers(bin_dir: Path) -> None:
@@ -169,6 +318,8 @@ def _write_portable_ai_kit_wrappers(bin_dir: Path) -> None:
             f"from ai_kit.{mod} import main\n"
             "raise SystemExit(main())\n"
         )
+        if wrapper.is_symlink():
+            wrapper.unlink()
         wrapper.write_text(content, encoding="utf-8")
         wrapper.chmod(0o755)
 
@@ -229,8 +380,15 @@ def _install_bundle(
     bin_dir.mkdir(parents=True, exist_ok=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    home_name = f"{tier}-home-linux-x86_64.tar.gz"
-    legacy_name = f"{tier}-linux-x86_64.tar.gz"
+    host_tools = _detect_host_tools(bin_dir)
+    has_zstd_decoder = bool(host_tools["zstd"] or host_tools["py_zstd"] or host_tools["ouch"])
+
+    candidates: list[tuple[str, bool]] = []
+    if has_zstd_decoder:
+        candidates.append((f"{tier}-home-linux-x86_64.tar.zst", True))
+        candidates.append((f"{tier}-linux-x86_64.tar.zst", False))
+    candidates.append((f"{tier}-home-linux-x86_64.tar.gz", True))
+    candidates.append((f"{tier}-linux-x86_64.tar.gz", False))
 
     sums: dict[str, str] = {}
     if verify:
@@ -241,22 +399,24 @@ def _install_bundle(
             print(f"ERROR: Failed to fetch SHA256SUMS.txt ({exc}).", file=sys.stderr)
             return 1
 
-    if home_name in sums:
-        selected_name = home_name
-        is_home_layout = True
-    elif legacy_name in sums:
-        selected_name = legacy_name
-        is_home_layout = False
-    elif not verify:
-        # Unverified mode: try home bundle first, fall back to legacy on 404
-        selected_name = home_name
-        is_home_layout = True
-    else:
-        print(
-            f"ERROR: Neither {home_name} nor {legacy_name} found in SHA256SUMS.txt (fail-closed).",
-            file=sys.stderr,
-        )
-        return 1
+    selected_name = ""
+    is_home_layout = False
+    for name, is_home in candidates:
+        if name in sums:
+            selected_name = name
+            is_home_layout = is_home
+            break
+
+    if not selected_name:
+        if not verify:
+            selected_name, is_home_layout = candidates[0]
+        else:
+            tried = ", ".join(n for n, _ in candidates)
+            print(
+                f"ERROR: None of [{tried}] found in SHA256SUMS.txt (fail-closed).",
+                file=sys.stderr,
+            )
+            return 1
 
     expected_sha = sums.get(selected_name, "")
     sha_marker = bin_dir / ".installed-sha256"
@@ -281,23 +441,30 @@ def _install_bundle(
     actual_sha = ""
 
     # Reuse verified local cache if digest matches
-    if archive_path.is_file() and expected_sha:
-        h = hashlib.sha256()
-        with archive_path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(256 * 1024), b""):
-                h.update(chunk)
-        if h.hexdigest() == expected_sha:
-            actual_sha = expected_sha
+    if archive_path.is_file() and expected_sha and _sha256_file(archive_path) == expected_sha:
+        actual_sha = expected_sha
 
     if not actual_sha:
         try:
-            actual_sha = _http_download_with_sha256(f"{base_url}/{selected_name}", archive_path)
+            actual_sha = _download_file_sha256(f"{base_url}/{selected_name}", archive_path)
         except urllib.error.HTTPError as exc:
-            if exc.code == 404 and is_home_layout and not verify:
-                selected_name = legacy_name
-                is_home_layout = False
-                archive_path = cache_dir / selected_name
-                actual_sha = _http_download_with_sha256(f"{base_url}/{selected_name}", archive_path)
+            if exc.code == 404 and not verify:
+                fallback_found = False
+                start_idx = next((i for i, (n, _) in enumerate(candidates) if n == selected_name), -1) + 1
+                for cand_name, cand_home in candidates[start_idx:]:
+                    try:
+                        selected_name = cand_name
+                        is_home_layout = cand_home
+                        archive_path = cache_dir / selected_name
+                        actual_sha = _download_file_sha256(f"{base_url}/{selected_name}", archive_path)
+                        fallback_found = True
+                        break
+                    except urllib.error.HTTPError as next_exc:
+                        if next_exc.code != 404:
+                            raise
+                if not fallback_found:
+                    print(f"ERROR: Download failed ({exc}).", file=sys.stderr)
+                    return 1
             else:
                 print(f"ERROR: Download failed ({exc}).", file=sys.stderr)
                 return 1
@@ -320,7 +487,7 @@ def _install_bundle(
     stage_parent.mkdir(parents=True, exist_ok=True)
     stage_dir = Path(tempfile.mkdtemp(prefix=".agct-stage-", dir=str(stage_parent)))
     try:
-        _safe_extract_tar_gz(archive_path, stage_dir)
+        _safe_extract_bundle(archive_path, stage_dir, stage_parent=stage_parent)
 
         if is_home_layout and (stage_dir / ".local" / "bin").is_dir():
             src_bin = stage_dir / ".local" / "bin"
@@ -687,13 +854,88 @@ def _run_auth(
     return 0 if (setup_res.returncode == 0 and final_status == "ok" and final_cred) else 1
 
 
+def _resolve_mise_config(cache_dir: Path) -> Path | None:
+    env_cfg = os.environ.get("AGCT_MISE_TOML")
+    if env_cfg:
+        p = Path(env_cfg).expanduser()
+        return p if p.is_file() else None
+    repo_cfg = Path(__file__).resolve().parent.parent / "mise.toml"
+    if repo_cfg.is_file():
+        return repo_cfg
+    try:
+        raw_url = _validate_base_url(DEFAULT_MISE_URL)
+        data = _http_fetch_bytes(raw_url, timeout=15)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        fetched = cache_dir / "mise.toml"
+        fetched.write_bytes(data)
+        return fetched
+    except Exception:
+        return None
+
+
+def _try_mise_install(*, tier: str, no_npm: bool, cache_dir: Path, jobs: int = 8) -> bool:
+    """Delegate full installs to host mise using mise.toml when available."""
+    mise_bin = shutil.which("mise")
+    if not mise_bin:
+        print("WARN: --use-mise requested but mise is not installed; falling back to prebuilt bundle.", file=sys.stderr)
+        return False
+    if _normalize_tier(tier) != "full":
+        print(f"WARN: mise.toml targets the full toolset; falling back to {tier} bundle.", file=sys.stderr)
+        return False
+    cfg = _resolve_mise_config(cache_dir)
+    if not cfg:
+        print("WARN: mise.toml not found; falling back to prebuilt bundle.", file=sys.stderr)
+        return False
+
+    tmp_cfg: Path | None = None
+    active_cfg = cfg
+    if no_npm:
+        lines = [
+            ln for ln in cfg.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not ln.lstrip().startswith('"npm:')
+        ]
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_cfg = cache_dir / "mise.no-npm.toml"
+        tmp_cfg.write_text("".join(lines), encoding="utf-8")
+        active_cfg = tmp_cfg
+
+    env = os.environ.copy()
+    env["MISE_CONFIG_FILE"] = str(active_cfg)
+    try:
+        res = subprocess.run(
+            [mise_bin, "install", "--yes", "--jobs", str(max(1, min(jobs, 16)))],
+            env=env,
+            check=False,
+        )
+        if res.returncode != 0:
+            print("WARN: mise install failed; falling back to prebuilt bundle.", file=sys.stderr)
+            return False
+    finally:
+        if tmp_cfg is not None:
+            tmp_cfg.unlink(missing_ok=True)
+
+    print(f"antigravity-cloud-tools (full, mise) installed via {cfg.name}")
+    mise_data = Path(os.environ.get("MISE_DATA_DIR") or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "mise")
+    mise_shims = mise_data / "shims"
+    path_entries = [os.path.normpath(p) for p in os.environ.get("PATH", "").split(":") if p]
+    if mise_shims.is_dir() and os.path.normpath(str(mise_shims)) not in path_entries:
+        print(f'PATH_HINT=export PATH="{mise_shims}:$PATH"')
+    return True
+
+
 def cmd_install(args: argparse.Namespace) -> int:
+    cache_dir = Path(args.cache_dir).expanduser()
+    bin_dir = Path(args.bin_dir).expanduser()
+    if args.use_mise and _try_mise_install(tier=args.tier, no_npm=args.no_npm, cache_dir=cache_dir):
+        if not args.no_rc:
+            _ensure_shell_rc(bin_dir, Path.home())
+        return 0
     return _install_bundle(
         tier=args.tier,
-        bin_dir=Path(args.bin_dir).expanduser(),
+        bin_dir=bin_dir,
         lib_dir=Path(args.lib_dir).expanduser(),
         skill_dir=Path(args.skill_dir).expanduser(),
-        cache_dir=Path(args.cache_dir).expanduser(),
+        cache_dir=cache_dir,
         bundle_base=args.bundle_base,
         verify=not args.no_verify,
         with_skill=args.with_skill,
@@ -705,19 +947,25 @@ def cmd_install(args: argparse.Namespace) -> int:
 
 def cmd_setup(args: argparse.Namespace) -> int:
     bin_dir = Path(args.bin_dir).expanduser()
-    rc = _install_bundle(
-        tier=args.tier,
-        bin_dir=bin_dir,
-        lib_dir=Path(args.lib_dir).expanduser(),
-        skill_dir=Path(args.skill_dir).expanduser(),
-        cache_dir=Path(args.cache_dir).expanduser(),
-        bundle_base=args.bundle_base,
-        verify=not args.no_verify,
-        with_skill=args.with_skill,
-        keep_cache=args.cache,
-        force=args.force,
-        update_rc=not args.no_rc,
-    )
+    cache_dir = Path(args.cache_dir).expanduser()
+    if args.use_mise and _try_mise_install(tier=args.tier, no_npm=args.no_npm, cache_dir=cache_dir):
+        if not args.no_rc:
+            _ensure_shell_rc(bin_dir, Path.home())
+        rc = 0
+    else:
+        rc = _install_bundle(
+            tier=args.tier,
+            bin_dir=bin_dir,
+            lib_dir=Path(args.lib_dir).expanduser(),
+            skill_dir=Path(args.skill_dir).expanduser(),
+            cache_dir=cache_dir,
+            bundle_base=args.bundle_base,
+            verify=not args.no_verify,
+            with_skill=args.with_skill,
+            keep_cache=args.cache,
+            force=args.force,
+            update_rc=not args.no_rc,
+        )
     if rc != 0:
         return rc
     if args.no_auth:
@@ -756,8 +1004,13 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 
         shutil.rmtree(meta_dir, ignore_errors=True)
 
+    wrappers_updated = False
+    if (lib_dir / "ai_kit").is_dir():
+        _write_portable_ai_kit_wrappers(bin_dir)
+        wrappers_updated = True
+
     print(
-        f"FINALIZE_OK bin={bin_dir} ai_kit={'moved' if moved_ai_kit else 'ok'} "
+        f"FINALIZE_OK bin={bin_dir} ai_kit={'moved' if moved_ai_kit else ('ok' if wrappers_updated else 'absent')} "
         f"skill={'installed' if moved_skill else 'skipped'}"
     )
     return 0
@@ -795,6 +1048,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     installed_mode = mode_file.read_text(encoding="utf-8", errors="ignore").strip() if mode_file.is_file() else "unknown"
     installed_sha = sha_file.read_text(encoding="utf-8", errors="ignore").strip()[:12] if sha_file.is_file() else "unknown"
 
+    host_tools = _detect_host_tools(bin_dir)
     info = {
         "BIN_DIR": str(bin_dir),
         "INSTALLED_MODE": installed_mode,
@@ -804,6 +1058,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "AI_KIT": "ok" if ai_kit_ok else "missing",
         "TMP_NOEXEC": "yes" if is_path_noexec(Path("/tmp")) else "no",
         "BIN_NOEXEC": "yes" if is_path_noexec(bin_dir) else "no",
+        "HOST_ZSTD": "yes" if (host_tools["zstd"] or host_tools["py_zstd"]) else "no",
+        "HOST_OUCH": "yes" if host_tools["ouch"] else "no",
+        "HOST_ARIA2C": "yes" if host_tools["aria2c"] else "no",
+        "HOST_MISE": "yes" if host_tools["mise"] else "no",
+        "HOST_GH": "yes" if host_tools["gh"] else "no",
         "GITHUB_AUTH": gh_status,
         "GITHUB_GIT_CRED": "ok" if cred_ok else "missing",
     }
@@ -831,6 +1090,8 @@ def _add_install_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cache", action="store_true", help="Keep downloaded archive in cache")
     parser.add_argument("--force", action="store_true", help="Reinstall even if SHA256 matches")
     parser.add_argument("--no-rc", action="store_true", help="Do not update ~/.profile or ~/.bashrc")
+    parser.add_argument("--use-mise", action="store_true", help="Delegate full installs to host mise + mise.toml")
+    parser.add_argument("--no-npm", action="store_true", help="Skip npm: entries when using --use-mise")
 
 
 def main(argv: list[str] | None = None) -> int:

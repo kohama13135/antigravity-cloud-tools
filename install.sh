@@ -28,7 +28,8 @@ set -euo pipefail
 #   NO_LINK          Set to 1 to skip symlinking commands into Android $PREFIX/bin
 #   NO_GH_LOGIN      Set to 1 to skip GitHub browser auth check/login after --full install
 #   GH_LOGIN         Set to 1 to run GitHub browser auth check/login regardless of install mode
-#   RANGE_JOBS       Parallel HTTP Range chunks for prebuilt bundles (default: 6; set 1 to disable)
+#   RANGE_JOBS       Parallel HTTP Range chunks for prebuilt bundles (default: 8; set 1 to disable)
+#   USE_MISE         Set to 1 to delegate non-bundle/fallback installs to mise + mise.toml (aqua/github/npm)
 
 REPO="kohama13135/antigravity-cloud-tools"
 REF="${REF:-main}"
@@ -45,15 +46,16 @@ NO_NPM="${NO_NPM:-0}"
 NO_LINK="${NO_LINK:-0}"
 NO_GH_LOGIN="${NO_GH_LOGIN:-0}"
 FORCE_GH_LOGIN="${GH_LOGIN:-0}"
-RANGE_JOBS="${RANGE_JOBS:-6}"
+RANGE_JOBS="${RANGE_JOBS:-8}"
 case "$RANGE_JOBS" in
-  ''|*[!0-9]*) RANGE_JOBS=6 ;;
+  ''|*[!0-9]*) RANGE_JOBS=8 ;;
   0) RANGE_JOBS=1 ;;
 esac
 [ "$RANGE_JOBS" -gt 16 ] && RANGE_JOBS=16
 ORIG_PATH="${PATH}"
 MODE="core"
 USE_BUNDLE=1
+USE_MISE="${USE_MISE:-0}"
 NO_VERIFY=0
 VERIFY_EXPLICIT=0
 FORCE=0
@@ -84,6 +86,7 @@ while [ $# -gt 0 ]; do
       VERIFY_EXPLICIT=1
       ;;
     --no-bundle)  USE_BUNDLE=0 ;;
+    --use-mise)   USE_MISE=1 ;;
     --no-pkg)     NO_PKG=1 ;;
     --no-npm|--skip-npm) NO_NPM=1 ;;
     --no-link)    NO_LINK=1 ;;
@@ -114,7 +117,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--no-npm] [--no-link] [--update | --no-update] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--use-mise] [--no-pkg] [--no-npm] [--no-link] [--update | --no-update] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
     *)
@@ -190,7 +193,7 @@ if command -v zstd >/dev/null 2>&1; then
   fi
 fi
 HAS_PY_ZSTD=0
-if [ "$HAS_PYTHON" -eq 1 ] && "$PYTHON_BIN" -c 'import compression.zstd' >/dev/null 2>&1; then
+if [ "$HAS_ZSTD" -eq 0 ] && [ "$HAS_PYTHON" -eq 1 ] && "$PYTHON_BIN" -c 'import compression.zstd' >/dev/null 2>&1; then
   HAS_PY_ZSTD=1
 fi
 HAS_OUCH=0
@@ -213,6 +216,14 @@ HAS_MV_T=0
 if mv --version 2>/dev/null | grep -qi 'GNU coreutils'; then
   HAS_MV_T=1
 fi
+HAS_GNU_STAT=0
+if stat -c '%s' /dev/null >/dev/null 2>&1; then
+  HAS_GNU_STAT=1
+fi
+HAS_ARIA2C=0
+command -v aria2c >/dev/null 2>&1 && HAS_ARIA2C=1
+HAS_MISE=0
+command -v mise >/dev/null 2>&1 && HAS_MISE=1
 
 HAS_GH_AUTH=0
 GH_AUTH_CHECKED=0
@@ -685,6 +696,25 @@ has_gui_browser() {
 setup_github_auth() {
   should_check_gh_auth || return 0
   export PATH="${BIN_DIR}:${PATH}"
+
+  if [ "$IS_ANDROID" -eq 0 ]; then
+    local agct_bin=""
+    if [ -x "${BIN_DIR}/agct" ]; then
+      agct_bin="${BIN_DIR}/agct"
+    elif command -v agct >/dev/null 2>&1; then
+      agct_bin="$(command -v agct)"
+    fi
+    if [ -n "$agct_bin" ]; then
+      if can_prompt_tty; then
+        "$agct_bin" auth --bin-dir "$BIN_DIR" && return 0
+      else
+        if "$agct_bin" auth --bin-dir "$BIN_DIR" --check >/dev/null 2>&1; then
+          echo "  GITHUB_AUTH=ok (verified via agct)"
+          return 0
+        fi
+      fi
+    fi
+  fi
 
   if ! command -v gh >/dev/null 2>&1; then
     echo "WARN: gh CLI not found; skipping GitHub authentication setup." >&2
@@ -1170,12 +1200,12 @@ install_ai_kit_from_bundle_meta() {
 
   # 2. Backwards-compatible fallback: extract ./.bundle-meta/ai_kit from slim x86_64 release bundle
   local exts=("tar.gz") ext extracted=0
-  if [ "$HAS_ZSTD" -eq 1 ]; then
+  if [ "$HAS_ZSTD" -eq 1 ] || [ "$HAS_PY_ZSTD" -eq 1 ]; then
     exts=("tar.zst" "tar.gz")
   fi
   for ext in "${exts[@]}"; do
     if [ "$ext" = "tar.zst" ]; then
-      if fetch "${BUNDLE_BASE}/slim-linux-x86_64.tar.zst" 2>/dev/null | { zstd -d -q | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null && cat >/dev/null 2>&1 || true; }; then
+      if fetch "${BUNDLE_BASE}/slim-linux-x86_64.tar.zst" 2>/dev/null | { zstd_decompress_stdout 2>/dev/null | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null && cat >/dev/null 2>&1 || true; }; then
         if [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
           extracted=1
           break
@@ -1183,7 +1213,7 @@ install_ai_kit_from_bundle_meta() {
       fi
     else
       if [ "$HAS_PIGZ" -eq 1 ]; then
-        if fetch "${BUNDLE_BASE}/slim-linux-x86_64.tar.gz" 2>/dev/null | { pigz -d -c | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null && cat >/dev/null 2>&1 || true; }; then
+        if fetch "${BUNDLE_BASE}/slim-linux-x86_64.tar.gz" 2>/dev/null | { pigz -d -c 2>/dev/null | tar -xf - -C "$meta_dir" ./.bundle-meta/ai_kit 2>/dev/null && cat >/dev/null 2>&1 || true; }; then
           if [ -d "${meta_dir}/.bundle-meta/ai_kit" ]; then
             extracted=1
             break
@@ -1284,7 +1314,7 @@ fetch_custom_helpers_into() {
   local repo_dir="${TMP_DIR}/repo"
   mkdir -p "$repo_dir"
   if fetch "${GITHUB_BASE}/${REPO}/archive/${REF}.tar.gz" 2>/dev/null \
-       | { if [ "$HAS_PIGZ" -eq 1 ]; then pigz -d -c | tar -xf - --strip-components=1 -C "$repo_dir"; else tar -xz --strip-components=1 -C "$repo_dir"; fi; }; then
+       | { if [ "$HAS_PIGZ" -eq 1 ]; then pigz -d -c 2>/dev/null | tar -xf - --strip-components=1 -C "$repo_dir" 2>/dev/null; else tar -xz --strip-components=1 -C "$repo_dir" 2>/dev/null; fi; }; then
     if install_custom_from_dir "$repo_dir" "$target_bin" "$target_lib" "$target_skill"; then
       : > "$marker_file"
       return 0
@@ -1410,6 +1440,12 @@ gh_latest_url() {
   fi
 
   if [ "$HAS_GH_AUTH" -eq 1 ]; then
+    local gh_jq_url=""
+    gh_jq_url="$(PAT="$pattern" gh api "repos/${repo}/releases/latest" --jq '.assets[]? | select(.name | test(env.PAT)) | .browser_download_url' 2>/dev/null | head -n 1 || true)"
+    if [ -n "$gh_jq_url" ]; then
+      printf '%s\n' "$gh_jq_url"
+      return 0
+    fi
     json="$(gh api "repos/${repo}/releases/latest" 2>/dev/null || true)"
   fi
   if [ -z "$json" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
@@ -1596,20 +1632,20 @@ download_extract_and_install() {
 
   case "$url" in
     *.tar.zst)
-      [ "$HAS_ZSTD" -eq 1 ] || return 1
-      fetch "$url" | extract_tar_stream tar.zst "$work" || return 1
+      [ "$HAS_ZSTD" -eq 1 ] || [ "$HAS_PY_ZSTD" -eq 1 ] || return 1
+      fetch "$url" 2>/dev/null | extract_tar_stream tar.zst "$work" 2>/dev/null || return 1
       ;;
     *.tar.gz|*.tgz)
-      fetch "$url" | extract_tar_stream tar.gz "$work" || return 1
+      fetch "$url" 2>/dev/null | extract_tar_stream tar.gz "$work" 2>/dev/null || return 1
       ;;
     *.tar.xz)
-      fetch "$url" | extract_tar_stream tar.xz "$work" || return 1
+      fetch "$url" 2>/dev/null | extract_tar_stream tar.xz "$work" 2>/dev/null || return 1
       ;;
     *.gz)
       if [ "$HAS_PIGZ" -eq 1 ]; then
-        fetch "$url" | pigz -d -c > "${work}/${bin_name}" || return 1
+        fetch "$url" 2>/dev/null | pigz -d -c 2>/dev/null > "${work}/${bin_name}" || return 1
       else
-        fetch "$url" | gzip -d -c > "${work}/${bin_name}" || return 1
+        fetch "$url" 2>/dev/null | gzip -d -c 2>/dev/null > "${work}/${bin_name}" || return 1
       fi
       ;;
     *.zip)
@@ -1897,31 +1933,28 @@ install_android_platform_tools() {
   fi
 }
 
-# Bootstrap zstd (from bundles-latest with SHA256 check) or ouch (in --full mode) before picking bundle format
-# so missing host zstd does not force a +107MB .tar.gz fallback.
-bootstrap_zstd_decoder() {
+# Download and verify optional zstd binary from bundles-latest ONLY when listed in SHA256SUMS.txt
+# (avoids a wasted 404 round-trip on releases that do not ship zstd yet).
+try_bootstrap_release_zstd() {
   if [ "$HAS_ZSTD" -eq 1 ] || [ "$HAS_PY_ZSTD" -eq 1 ]; then
     return 0
   fi
+  [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ] || return 1
 
-  # 1. Try optional zstd binary published in bundles-latest (must pass SHA256 when verification is enabled)
+  if [ -n "${SUMS_PID:-}" ]; then
+    wait "$SUMS_PID" 2>/dev/null || true
+    SUMS_PID=""
+  fi
   local zstd_asset="zstd-${PLATFORM_LABEL}"
+  local exp_zstd=""
+  exp_zstd="$(lookup_expected_sha256 "$SUMS_FILE" "$zstd_asset" || true)"
+  [ -n "$exp_zstd" ] || return 1
+
   local zstd_cand="${TMP_DIR}/bootstrap_zstd"
   if fetch_optional "${BUNDLE_BASE}/${zstd_asset}" -o "$zstd_cand" 2>/dev/null && [ -s "$zstd_cand" ]; then
-    local zstd_ok=1
-    if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
-      if [ -n "${SUMS_PID:-}" ]; then
-        wait "$SUMS_PID" 2>/dev/null || true
-        SUMS_PID=""
-      fi
-      local exp_zstd act_zstd
-      exp_zstd="$(lookup_expected_sha256 "$SUMS_FILE" "$zstd_asset" || true)"
-      act_zstd="$(sha256sum "$zstd_cand" 2>/dev/null | awk '{print tolower($1)}' || true)"
-      if [ -z "$exp_zstd" ] || [ "$act_zstd" != "$exp_zstd" ]; then
-        zstd_ok=0
-      fi
-    fi
-    if [ "$zstd_ok" -eq 1 ]; then
+    local act_zstd
+    act_zstd="$(sha256sum "$zstd_cand" 2>/dev/null | awk '{print tolower($1)}' || true)"
+    if [ -n "$act_zstd" ] && [ "$act_zstd" = "$exp_zstd" ]; then
       chmod +x "$zstd_cand"
       if bin_exec_ok "$zstd_cand"; then
         ZSTD_BIN="$zstd_cand"
@@ -1932,47 +1965,40 @@ bootstrap_zstd_decoder() {
         return 0
       fi
     fi
-    rm -f "$zstd_cand"
-  else
-    rm -f "$zstd_cand"
   fi
+  rm -f "$zstd_cand"
+  return 1
+}
 
-  # 2. Reuse host ouch if present (file-based .tar.zst extraction)
-  if [ "$HAS_OUCH" -eq 1 ] && [ -n "$OUCH_BIN" ]; then
-    return 0
-  fi
-
-  # 3. In --full mode, bootstrap ouch early (already part of --full, tiny musl static binary)
-  if [ "$MODE" = "full" ] && [ "$RANGE_JOBS" -gt 1 ]; then
-    local ouch_pattern=""
-    case "$ARCH_NORM" in
-      x86_64)  ouch_pattern='ouch-x86_64-unknown-linux-musl\.tar\.gz$' ;;
-      aarch64) ouch_pattern='ouch-aarch64-unknown-linux-musl\.tar\.gz$' ;;
-    esac
-    if [ -n "$ouch_pattern" ]; then
-      local ouch_url=""
-      ouch_url="$(gh_latest_url "ouch-org/ouch" "$ouch_pattern" 2>/dev/null || true)"
-      if [ -n "$ouch_url" ]; then
-        local ouch_work="${TMP_DIR}/bootstrap_ouch"
-        rm -rf "$ouch_work"
-        mkdir -p "$ouch_work"
-        if fetch_optional "$ouch_url" 2>/dev/null | extract_tar_stream tar.gz "$ouch_work" 2>/dev/null; then
-          local ouch_found=""
-          ouch_found="$(find "$ouch_work" -type f -name "ouch" | head -n 1 || true)"
-          if [ -n "$ouch_found" ]; then
-            chmod +x "$ouch_found"
-            if bin_exec_ok "$ouch_found"; then
-              OUCH_BIN="$ouch_found"
-              HAS_OUCH=1
-              return 0
-            fi
-          fi
-        fi
-        rm -rf "$ouch_work"
+# Fetch static musl ouch into bootstrap_ouch dir and write its resolved binary path to result_file.
+# Designed to run in the background overlapped with the 420MB .tar.zst Range download.
+bootstrap_ouch_to_file() {
+  local result_file="$1"
+  rm -f "$result_file"
+  local ouch_pattern=""
+  case "$ARCH_NORM" in
+    x86_64)  ouch_pattern='ouch-x86_64-unknown-linux-musl\.tar\.gz$' ;;
+    aarch64) ouch_pattern='ouch-aarch64-unknown-linux-musl\.tar\.gz$' ;;
+    *) return 1 ;;
+  esac
+  local ouch_url=""
+  ouch_url="$(gh_latest_url "ouch-org/ouch" "$ouch_pattern" 2>/dev/null || true)"
+  [ -n "$ouch_url" ] || return 1
+  local ouch_work="${TMP_DIR}/bootstrap_ouch"
+  rm -rf "$ouch_work"
+  mkdir -p "$ouch_work"
+  if fetch_optional "$ouch_url" 2>/dev/null | extract_tar_stream tar.gz "$ouch_work" 2>/dev/null; then
+    local ouch_found=""
+    ouch_found="$(find "$ouch_work" -type f -name "ouch" | head -n 1 || true)"
+    if [ -n "$ouch_found" ]; then
+      chmod +x "$ouch_found"
+      if bin_exec_ok "$ouch_found"; then
+        printf '%s\n' "$ouch_found" > "$result_file"
+        return 0
       fi
     fi
   fi
-
+  rm -rf "$ouch_work"
   return 1
 }
 
@@ -1982,7 +2008,7 @@ probe_range_download() {
   local url="$1" min_bytes="${2:-16777216}"
   local hdrs="${TMP_DIR}/range_probe.hdrs"
   local eff_url=""
-  local -a args=(-fsSLI --retry 2 --retry-delay 1 --retry-connrefused --connect-timeout 10 -D "$hdrs" -o /dev/null -w '%{url_effective}')
+  local -a args=(-fsSLI --retry 2 --retry-delay 1 --retry-connrefused --connect-timeout 8 --speed-time 15 --speed-limit 10240 -D "$hdrs" -o /dev/null -w '%{url_effective}')
   if [ -n "${CURL_USER_AGENT:-}" ]; then
     args+=(-A "$CURL_USER_AGENT")
   fi
@@ -1990,12 +2016,13 @@ probe_range_download() {
   [ -n "$eff_url" ] && [ -s "$hdrs" ] || { rm -f "$hdrs"; return 1; }
 
   local parsed
-  parsed="$(tr -d '\r' < "$hdrs" | awk '
-    /^HTTP\// { status = $2; cl = ""; ar = "" ; next }
+  parsed="$(awk '
+    { gsub(/\r/, "") }
+    /^HTTP\// { status = $2; cl = ""; ar = ""; next }
     tolower($1) == "content-length:" { cl = $2 }
     tolower($1) == "accept-ranges:"  { ar = tolower($2) }
     END { if (status == 200 && ar == "bytes" && cl ~ /^[0-9]+$/) print cl }
-  ')"
+  ' "$hdrs")"
   rm -f "$hdrs"
 
   case "$parsed" in
@@ -2007,7 +2034,7 @@ probe_range_download() {
   printf '%s\t%s\n' "$parsed" "$eff_url"
 }
 
-# Download a URL in parallel byte-range chunks into parts_dir.
+# Download a URL in parallel byte-range chunks into parts_dir with fail-fast abort and single-fork size verification.
 # Outputs the ordered list of part paths (one per line) on stdout on success.
 range_download_parts() {
   local eff_url="$1" total_bytes="$2" jobs="$3" parts_dir="$4"
@@ -2027,7 +2054,7 @@ range_download_parts() {
     parts+=("$part_file")
     expected_sizes+=("$(( end - start + 1 ))")
     (
-      local -a cargs=(-fsSL --retry 3 --retry-delay 1 --retry-connrefused --connect-timeout 10 -r "${start}-${end}" -o "$part_file")
+      local -a cargs=(-fsSL --retry 3 --retry-delay 1 --retry-connrefused --connect-timeout 8 --speed-time 15 --speed-limit 10240 -r "${start}-${end}" -o "$part_file")
       if [ -n "${CURL_USER_AGENT:-}" ]; then
         cargs+=(-A "$CURL_USER_AGENT")
       fi
@@ -2037,24 +2064,62 @@ range_download_parts() {
     i=$(( i + 1 ))
   done
 
-  local failed=0 idx=0 actual_size
-  for idx in "${!pids[@]}"; do
-    if ! wait "${pids[$idx]}" 2>/dev/null; then
-      failed=1
-    fi
-  done
-  if [ "$failed" -eq 0 ]; then
-    for idx in "${!parts[@]}"; do
-      if [ ! -f "${parts[$idx]}" ]; then
+  local failed=0 idx=0 p
+  if [ "${BASH_VERSINFO[0]:-0}" -gt 4 ] || { [ "${BASH_VERSINFO[0]:-0}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 3 ]; }; then
+    local remaining="${#pids[@]}"
+    while [ "$remaining" -gt 0 ]; do
+      if ! wait -n 2>/dev/null; then
         failed=1
+        for p in "${pids[@]}"; do
+          kill "$p" 2>/dev/null || true
+        done
         break
       fi
-      actual_size="$(wc -c < "${parts[$idx]}" | tr -d '[:space:]')"
-      if [ "$actual_size" != "${expected_sizes[$idx]}" ]; then
+      remaining=$(( remaining - 1 ))
+    done
+    if [ "$failed" -ne 0 ]; then
+      wait "${pids[@]}" 2>/dev/null || true
+    fi
+  else
+    for idx in "${!pids[@]}"; do
+      if ! wait "${pids[$idx]}" 2>/dev/null; then
         failed=1
-        break
       fi
     done
+  fi
+
+  if [ "$failed" -eq 0 ]; then
+    if [ "$HAS_GNU_STAT" -eq 1 ]; then
+      local -a actual_sizes=()
+      local sz_out
+      sz_out="$(stat -c '%s' "${parts[@]}" 2>/dev/null || true)"
+      while IFS= read -r _sz; do
+        [ -n "$_sz" ] && actual_sizes+=("$_sz")
+      done <<< "$sz_out"
+      if [ "${#actual_sizes[@]}" -ne "${#expected_sizes[@]}" ]; then
+        failed=1
+      else
+        for idx in "${!expected_sizes[@]}"; do
+          if [ "${actual_sizes[$idx]}" != "${expected_sizes[$idx]}" ]; then
+            failed=1
+            break
+          fi
+        done
+      fi
+    else
+      local actual_size
+      for idx in "${!parts[@]}"; do
+        if [ ! -f "${parts[$idx]}" ]; then
+          failed=1
+          break
+        fi
+        actual_size="$(wc -c < "${parts[$idx]}" | tr -d '[:space:]')"
+        if [ "$actual_size" != "${expected_sizes[$idx]}" ]; then
+          failed=1
+          break
+        fi
+      done
+    fi
   fi
   if [ "$failed" -ne 0 ]; then
     rm -rf "$parts_dir"
@@ -2095,23 +2160,64 @@ lookup_expected_sha256() {
   awk -v name="$bundle_name" '$2 == name || $2 == ("*" name) { print tolower($1); exit }' "$sums_file"
 }
 
+wait_sums_file() {
+  if [ -n "${SUMS_PID:-}" ]; then
+    wait "$SUMS_PID" 2>/dev/null || true
+    SUMS_PID=""
+  fi
+}
+
+verify_sha256_file_matches() {
+  local hash_out="$1" expected="$2" actual=""
+  [ -n "$expected" ] && [ -s "$hash_out" ] || return 1
+  read -r actual _ < "$hash_out" || return 1
+  [ "${actual,,}" = "$expected" ]
+}
+
+stop_ouch_bootstrap() {
+  if [ -n "${OUCH_BOOT_PID:-}" ]; then
+    kill "$OUCH_BOOT_PID" 2>/dev/null || true
+    wait "$OUCH_BOOT_PID" 2>/dev/null || true
+    OUCH_BOOT_PID=""
+  fi
+}
+
 finalize_bundle_dir() {
   local src_dir="$1" is_staged="$2"
   if [ -d "${src_dir}/.bundle-meta" ]; then
     if [ "$CUSTOM_INSTALLED" -eq 0 ] && [ "$REF" = "main" ]; then
-      if [ -d "${src_dir}/.bundle-meta/ai_kit" ]; then
-        rm -rf "${LIB_DIR}/ai_kit"
-        mv "${src_dir}/.bundle-meta/ai_kit" "${LIB_DIR}/ai_kit"
-        # Only rewrite wrappers if bundled wrappers lack portable relative lookup
-        if ! ai_kit_wrappers_portable "$src_dir"; then
-          write_ai_kit_wrappers "$src_dir"
-        fi
-        CUSTOM_INSTALLED=1
+      local agct_fin=""
+      if [ -f "${src_dir}/agct" ]; then
+        agct_fin="${src_dir}/agct"
+      elif [ -f "${BIN_DIR}/agct" ]; then
+        agct_fin="${BIN_DIR}/agct"
+      elif command -v agct >/dev/null 2>&1; then
+        agct_fin="$(command -v agct)"
       fi
-      if [ "$WITH_SKILL" -eq 1 ] && [ -f "${src_dir}/.bundle-meta/SKILL.md" ]; then
-        mkdir -p "$SKILL_DIR"
-        mv "${src_dir}/.bundle-meta/SKILL.md" "${SKILL_DIR}/SKILL.md"
-        echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+      local fin_out=""
+      if [ -n "$agct_fin" ] && [ "${HAS_PYTHON:-0}" -eq 1 ]; then
+        local -a fin_args=(finalize --bin-dir "$src_dir" --lib-dir "$LIB_DIR" --skill-dir "$SKILL_DIR")
+        [ "$WITH_SKILL" -eq 1 ] && fin_args+=(--with-skill)
+        if fin_out="$("$PYTHON_BIN" "$agct_fin" "${fin_args[@]}" 2>/dev/null || true)" && [ -n "$fin_out" ]; then
+          case "$fin_out" in *"ai_kit=moved"*) CUSTOM_INSTALLED=1 ;; esac
+          case "$fin_out" in *"skill=installed"*) echo "Skill installed to ${SKILL_DIR}/SKILL.md" ;; esac
+        fi
+      fi
+      if [ -d "${src_dir}/.bundle-meta" ]; then
+        if [ -d "${src_dir}/.bundle-meta/ai_kit" ]; then
+          rm -rf "${LIB_DIR}/ai_kit"
+          mv "${src_dir}/.bundle-meta/ai_kit" "${LIB_DIR}/ai_kit"
+          # Only rewrite wrappers if bundled wrappers lack portable relative lookup
+          if ! ai_kit_wrappers_portable "$src_dir"; then
+            write_ai_kit_wrappers "$src_dir"
+          fi
+          CUSTOM_INSTALLED=1
+        fi
+        if [ "$WITH_SKILL" -eq 1 ] && [ -f "${src_dir}/.bundle-meta/SKILL.md" ]; then
+          mkdir -p "$SKILL_DIR"
+          mv "${src_dir}/.bundle-meta/SKILL.md" "${SKILL_DIR}/SKILL.md"
+          echo "Skill installed to ${SKILL_DIR}/SKILL.md"
+        fi
       fi
     fi
     rm -rf "${src_dir}/.bundle-meta"
@@ -2169,7 +2275,7 @@ run_npm_cli_install() {
     mkdir -p "$npm_prefix"
     npm_args+=(--prefix "$npm_prefix")
   fi
-  npm_args+=(--no-audit --no-fund --prefer-offline "${NPM_PKGS[@]}")
+  npm_args+=(--no-audit --no-fund --prefer-offline --loglevel=error --progress=false "${NPM_PKGS[@]}")
 
   if [ -n "$npm_prefix" ]; then
     printf 'INFO: installing Node/TypeScript CLIs into %s: %s\n' "$npm_prefix" "${NPM_PKGS[*]}" >> "$NPM_WARN_LOG"
@@ -2297,24 +2403,97 @@ if [ "$USE_BUNDLE" -eq 1 ] && [ "$SYNC_UPDATE" -eq 0 ]; then
     SUMS_PID=$!
   fi
 
-  # Proactively bootstrap zstd/ouch before choosing bundle format so we prefer 420MB .tar.zst over 527MB .tar.gz
-  bootstrap_zstd_decoder || true
+  # Zero-wait parallel bootstrap:
+  #   - When zstd/pyzstd/ouch are missing in --full Range mode, kick off ouch download in the background
+  #     RIGHT NOW so it overlaps completely with probing & downloading the 420MB .tar.zst bundle.
+  #   - Checking SHA256SUMS.txt avoids a wasted 404 round-trip when zstd is not published in bundles-latest.
+  OUCH_BOOT_PID=""
+  OUCH_BOOT_FILE="${TMP_DIR}/boot_ouch_path"
+  WILL_TRY_ZST_WITH_BOOT=0
+  if [ "$HAS_ZSTD" -eq 0 ] && [ "$HAS_PY_ZSTD" -eq 0 ] && [ "$HAS_OUCH" -eq 0 ] && [ "$MODE" = "full" ] && [ "$RANGE_JOBS" -gt 1 ]; then
+    bootstrap_ouch_to_file "$OUCH_BOOT_FILE" &
+    OUCH_BOOT_PID=$!
+    WILL_TRY_ZST_WITH_BOOT=1
+  fi
 
   EXTS=("tar.gz")
-  if [ "$HAS_ZSTD" -eq 1 ] || [ "$HAS_PY_ZSTD" -eq 1 ] || [ "$HAS_OUCH" -eq 1 ]; then
+  if [ "$HAS_ZSTD" -eq 1 ] || [ "$HAS_PY_ZSTD" -eq 1 ] || [ "$HAS_OUCH" -eq 1 ] || [ "$WILL_TRY_ZST_WITH_BOOT" -eq 1 ]; then
     EXTS=("tar.zst" "tar.gz")
   fi
 
   for ext in "${EXTS[@]}"; do
     BUNDLE_NAME="${MODE}-${PLATFORM_LABEL}.${ext}"
     BUNDLE_URL="${BUNDLE_BASE}/${BUNDLE_NAME}"
-    NEED_FILE_FOR_OUCH=0
-    if [ "$ext" = "tar.zst" ] && [ "$HAS_ZSTD" -eq 0 ] && [ "$HAS_PY_ZSTD" -eq 0 ]; then
-      [ "$HAS_OUCH" -eq 1 ] || continue
-      NEED_FILE_FOR_OUCH=1
+
+    # 0. Prefer battle-tested aria2c multi-connection downloader when installed on host
+    if [ "$HAS_ARIA2C" -eq 1 ] && [ "$RANGE_JOBS" -gt 1 ]; then
+      ARIA_DIR="${TMP_DIR}/aria2c_${ext}"
+      rm -rf "$ARIA_DIR"
+      mkdir -p "$ARIA_DIR"
+      ARIA_ARCHIVE="${ARIA_DIR}/${BUNDLE_NAME}"
+      if aria2c -x "$RANGE_JOBS" -s "$RANGE_JOBS" -k 1M \
+           --allow-overwrite=true --auto-file-renaming=false --file-allocation=none \
+           --connect-timeout=8 --timeout=20 --max-tries=3 \
+           --console-log-level=error --summary-interval=0 \
+           -d "$ARIA_DIR" -o "$BUNDLE_NAME" -- "$BUNDLE_URL" >/dev/null 2>&1 && [ -s "$ARIA_ARCHIVE" ]; then
+        NEED_FILE_FOR_OUCH=0
+        if [ "$ext" = "tar.zst" ] && [ "$HAS_ZSTD" -eq 0 ] && [ "$HAS_PY_ZSTD" -eq 0 ]; then
+          if try_bootstrap_release_zstd; then
+            stop_ouch_bootstrap
+          else
+            if [ -n "$OUCH_BOOT_PID" ]; then
+              wait "$OUCH_BOOT_PID" 2>/dev/null || true
+              OUCH_BOOT_PID=""
+              if [ -s "$OUCH_BOOT_FILE" ]; then
+                read -r OUCH_BIN < "$OUCH_BOOT_FILE" || true
+                [ -n "$OUCH_BIN" ] && [ -x "$OUCH_BIN" ] && HAS_OUCH=1
+              fi
+            fi
+            if [ "$HAS_OUCH" -eq 1 ]; then
+              NEED_FILE_FOR_OUCH=1
+            else
+              rm -rf "$ARIA_DIR"
+              continue
+            fi
+          fi
+        fi
+
+        if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
+          wait_sums_file
+          EXPECTED_SHA="$(lookup_expected_sha256 "$SUMS_FILE" "$BUNDLE_NAME" || true)"
+          if [ -z "$EXPECTED_SHA" ]; then
+            echo "WARN: missing SHA256SUMS entry for ${BUNDLE_NAME}; falling back to upstream downloads" >&2
+            rm -rf "$ARIA_DIR"
+            break
+          fi
+          if ! printf '%s  %s\n' "$EXPECTED_SHA" "$ARIA_ARCHIVE" | sha256sum -c --status - >/dev/null 2>&1; then
+            echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
+            rm -rf "$ARIA_DIR"
+            break
+          fi
+        fi
+
+        STAGING_DIR="$(mktemp -d "${BIN_DIR}/.staging.XXXXXX")"
+        EXTRACTED_OK=0
+        if [ "$NEED_FILE_FOR_OUCH" -eq 1 ]; then
+          extract_tar_zst_via_ouch "$ARIA_ARCHIVE" "$STAGING_DIR" && EXTRACTED_OK=1
+        else
+          extract_tar_stream "$ext" "$STAGING_DIR" < "$ARIA_ARCHIVE" 2>/dev/null && EXTRACTED_OK=1
+        fi
+        rm -rf "$ARIA_DIR"
+        if [ "$EXTRACTED_OK" -eq 1 ]; then
+          finalize_bundle_dir "$STAGING_DIR" 1
+          BUNDLE_INSTALLED=1
+          break
+        fi
+        rm -rf "$STAGING_DIR"
+        STAGING_DIR=""
+        continue
+      fi
+      rm -rf "$ARIA_DIR"
     fi
 
-    # 1. Parallel HTTP Range path (default 6 chunks, verifies SHA256 before extraction with zero tee/mkfifo copy)
+    # 1. Parallel HTTP Range path (default 8 chunks, zero tee/mkfifo double copy for zstd/gzip)
     if [ "$RANGE_JOBS" -gt 1 ]; then
       PROBE_OUT="$(probe_range_download "$BUNDLE_URL" || true)"
       if [ -n "$PROBE_OUT" ]; then
@@ -2328,59 +2507,109 @@ if [ "$USE_BUNDLE" -eq 1 ] && [ "$SYNC_UPDATE" -eq 0 ]; then
             [ -n "$_pf" ] && PARTS_ARR+=("$_pf")
           done <<< "$PARTS_OUT"
 
-          VERIFY_OK=1
-          if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
-            if [ -n "$SUMS_PID" ]; then
-              wait "$SUMS_PID" 2>/dev/null || true
-              SUMS_PID=""
+          # Resolve decoder for .tar.zst AFTER the 420MB download completes (so ouch bootstrap was completely hidden!)
+          NEED_FILE_FOR_OUCH=0
+          if [ "$ext" = "tar.zst" ] && [ "$HAS_ZSTD" -eq 0 ] && [ "$HAS_PY_ZSTD" -eq 0 ]; then
+            if try_bootstrap_release_zstd; then
+              stop_ouch_bootstrap
+            else
+              if [ -n "$OUCH_BOOT_PID" ]; then
+                wait "$OUCH_BOOT_PID" 2>/dev/null || true
+                OUCH_BOOT_PID=""
+                if [ -s "$OUCH_BOOT_FILE" ]; then
+                  read -r OUCH_BIN < "$OUCH_BOOT_FILE" || true
+                  if [ -n "$OUCH_BIN" ] && [ -x "$OUCH_BIN" ]; then
+                    HAS_OUCH=1
+                  fi
+                fi
+              fi
+              if [ "$HAS_OUCH" -eq 1 ]; then
+                NEED_FILE_FOR_OUCH=1
+              else
+                rm -rf "$PARTS_DIR"
+                continue
+              fi
             fi
+          fi
+
+          # Check expected SHA256 before spawning extract/hash
+          EXPECTED_SHA=""
+          if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
+            wait_sums_file
             EXPECTED_SHA="$(lookup_expected_sha256 "$SUMS_FILE" "$BUNDLE_NAME" || true)"
             if [ -z "$EXPECTED_SHA" ]; then
               echo "WARN: missing SHA256SUMS entry for ${BUNDLE_NAME}; falling back to upstream downloads" >&2
               rm -rf "$PARTS_DIR"
               break
             fi
-            ACTUAL_SHA="$(cat "${PARTS_ARR[@]}" | sha256sum 2>/dev/null | awk '{print tolower($1)}' || true)"
-            if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+          fi
+
+          STAGING_DIR="$(mktemp -d "${BIN_DIR}/.staging.XXXXXX")"
+          HASH_OUT="${TMP_DIR}/bundle_actual.sha256"
+          rm -f "$HASH_OUT"
+          EXTRACTED_OK=0
+
+          if [ "$NEED_FILE_FOR_OUCH" -eq 1 ]; then
+            # Single-pass merge + SHA256 via tee (eliminates an extra 420MB read before ouch runs)
+            OUCH_ARCHIVE="${PARTS_DIR}/bundle.${ext}"
+            if [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
+              if [ "$HAS_TEE" -eq 1 ]; then
+                cat "${PARTS_ARR[@]}" | tee "$OUCH_ARCHIVE" | sha256sum > "$HASH_OUT" 2>/dev/null || true
+              else
+                cat "${PARTS_ARR[@]}" > "$OUCH_ARCHIVE" && sha256sum "$OUCH_ARCHIVE" > "$HASH_OUT" 2>/dev/null || true
+              fi
+              rm -f "${PARTS_ARR[@]}"
+              if ! verify_sha256_file_matches "$HASH_OUT" "$EXPECTED_SHA"; then
+                echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
+                rm -rf "$PARTS_DIR" "$STAGING_DIR"
+                STAGING_DIR=""
+                break
+              fi
+            else
+              cat "${PARTS_ARR[@]}" > "$OUCH_ARCHIVE" || true
+              rm -f "${PARTS_ARR[@]}"
+            fi
+            if [ -s "$OUCH_ARCHIVE" ] && extract_tar_zst_via_ouch "$OUCH_ARCHIVE" "$STAGING_DIR"; then
+              EXTRACTED_OK=1
+            fi
+          elif [ "$NO_VERIFY" -eq 0 ] && [ "$HAS_SHA256SUM" -eq 1 ]; then
+            # Overlap SHA256 verification and decompression over page-cached part.* files on separate CPU cores.
+            # Safety preserved: STAGING_DIR is discarded and never moved into BIN_DIR unless SHA256 matches.
+            cat "${PARTS_ARR[@]}" | sha256sum > "$HASH_OUT" 2>/dev/null &
+            HASH_PID=$!
+            if cat "${PARTS_ARR[@]}" | extract_tar_stream "$ext" "$STAGING_DIR" 2>/dev/null; then
+              EXTRACTED_OK=1
+            fi
+            wait "$HASH_PID" 2>/dev/null || true
+            if ! verify_sha256_file_matches "$HASH_OUT" "$EXPECTED_SHA"; then
               echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
-              rm -rf "$PARTS_DIR"
+              rm -rf "$PARTS_DIR" "$STAGING_DIR"
+              STAGING_DIR=""
               break
+            fi
+          else
+            if cat "${PARTS_ARR[@]}" | extract_tar_stream "$ext" "$STAGING_DIR" 2>/dev/null; then
+              EXTRACTED_OK=1
             fi
           fi
 
-          if [ "$VERIFY_OK" -eq 1 ]; then
-            STAGING_DIR="$(mktemp -d "${BIN_DIR}/.staging.XXXXXX")"
-            EXTRACTED_OK=0
-            if [ "$NEED_FILE_FOR_OUCH" -eq 1 ]; then
-              OUCH_ARCHIVE="${PARTS_DIR}/bundle.${ext}"
-              if cat "${PARTS_ARR[@]}" > "$OUCH_ARCHIVE"; then
-                rm -f "${PARTS_ARR[@]}"
-                if extract_tar_zst_via_ouch "$OUCH_ARCHIVE" "$STAGING_DIR"; then
-                  EXTRACTED_OK=1
-                fi
-              fi
-            else
-              if cat "${PARTS_ARR[@]}" | extract_tar_stream "$ext" "$STAGING_DIR" 2>/dev/null; then
-                EXTRACTED_OK=1
-              fi
-            fi
-            rm -rf "$PARTS_DIR"
-            if [ "$EXTRACTED_OK" -eq 1 ]; then
-              finalize_bundle_dir "$STAGING_DIR" 1
-              BUNDLE_INSTALLED=1
-              break
-            else
-              rm -rf "$STAGING_DIR"
-              STAGING_DIR=""
-              continue
-            fi
+          rm -rf "$PARTS_DIR"
+          if [ "$EXTRACTED_OK" -eq 1 ]; then
+            finalize_bundle_dir "$STAGING_DIR" 1
+            BUNDLE_INSTALLED=1
+            break
           fi
+          rm -rf "$STAGING_DIR"
+          STAGING_DIR=""
+          continue
         fi
       fi
     fi
 
-    # 2. Single-stream fallback (skip .tar.zst when only file-based ouch is available)
-    [ "$NEED_FILE_FOR_OUCH" -eq 0 ] || continue
+    # 2. Single-stream fallback (if zstd is missing, check release zstd once; ouch requires file input)
+    if [ "$ext" = "tar.zst" ] && [ "$HAS_ZSTD" -eq 0 ] && [ "$HAS_PY_ZSTD" -eq 0 ]; then
+      try_bootstrap_release_zstd || continue
+    fi
 
     if [ "$NO_VERIFY" -eq 1 ] || [ "$HAS_SHA256SUM" -eq 0 ]; then
       if fetch "$BUNDLE_URL" 2>/dev/null | extract_tar_stream "$ext" "$BIN_DIR" 2>/dev/null; then
@@ -2392,44 +2621,31 @@ if [ "$USE_BUNDLE" -eq 1 ] && [ "$SYNC_UPDATE" -eq 0 ]; then
       STAGING_DIR="$(mktemp -d "${BIN_DIR}/.staging.XXXXXX")"
       HASH_OUT="${TMP_DIR}/bundle_actual.sha256"
       if stream_and_extract_verified "$BUNDLE_URL" "$ext" "$STAGING_DIR" "$HASH_OUT"; then
-        VERIFY_OK=1
-        if [ -n "$SUMS_PID" ]; then
-          wait "$SUMS_PID" 2>/dev/null || true
-          SUMS_PID=""
-        fi
+        wait_sums_file
         EXPECTED_SHA="$(lookup_expected_sha256 "$SUMS_FILE" "$BUNDLE_NAME" || true)"
         if [ -z "$EXPECTED_SHA" ]; then
           echo "WARN: missing SHA256SUMS entry for ${BUNDLE_NAME}; falling back to upstream downloads" >&2
-          VERIFY_OK=0
-        else
-          ACTUAL_SHA=""
-          read -r ACTUAL_SHA _ < "$HASH_OUT" || true
-          ACTUAL_SHA="$(printf '%s' "$ACTUAL_SHA" | tr 'A-F' 'a-f')"
-          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
-            VERIFY_OK=0
-          fi
-        fi
-        if [ "$VERIFY_OK" -eq 1 ]; then
-          finalize_bundle_dir "$STAGING_DIR" 1
-          BUNDLE_INSTALLED=1
-          break
-        else
           rm -rf "$STAGING_DIR"
           STAGING_DIR=""
           break
         fi
-      else
-        rm -rf "$STAGING_DIR"
-        STAGING_DIR=""
+        if ! verify_sha256_file_matches "$HASH_OUT" "$EXPECTED_SHA"; then
+          echo "WARN: bundle SHA256 verification failed; falling back to upstream downloads" >&2
+          rm -rf "$STAGING_DIR"
+          STAGING_DIR=""
+          break
+        fi
+        finalize_bundle_dir "$STAGING_DIR" 1
+        BUNDLE_INSTALLED=1
+        break
       fi
+      rm -rf "$STAGING_DIR"
+      STAGING_DIR=""
     fi
   done
 
-  if [ -n "$SUMS_PID" ]; then
-    wait "$SUMS_PID" 2>/dev/null || true
-    SUMS_PID=""
-  fi
+  stop_ouch_bootstrap
+  wait_sums_file
 fi
 
 # Android/Termux Bionic native package bootstrap — batched apt-cache + fully overlapped with GitHub downloads
@@ -2574,8 +2790,117 @@ if [ "$CUSTOM_INSTALLED" -eq 0 ]; then
   fi
 fi
 
+# Resolve CLI command names to mise specs directly from mise.toml ([tools] + optional `# bin:` hints),
+# keeping mise.toml as the single source of truth with zero duplicated Bash case tables.
+lookup_mise_specs_from_toml() {
+  local cfg="$1" wanted_csv="$2" no_npm="$3"
+  awk -v wanted_csv="$wanted_csv" -v no_npm="$no_npm" '
+    BEGIN {
+      in_tools = 0
+      n = split(wanted_csv, reqs, ",")
+      for (i = 1; i <= n; i++) if (reqs[i] != "") want[reqs[i]] = 1
+    }
+    /^[[:space:]]*\[/ {
+      in_tools = ($0 ~ /^[[:space:]]*\[tools\][[:space:]]*(#.*)?$/)
+      next
+    }
+    !in_tools { next }
+    {
+      line = $0
+      hint = ""
+      if (match(line, /#[[:space:]]*bin:[[:space:]]*[^[:space:]]+/)) {
+        h = substr(line, RSTART, RLENGTH)
+        sub(/^#[[:space:]]*bin:[[:space:]]*/, "", h)
+        hint = h
+      }
+      sub(/#.*/, "", line)
+      if (line !~ /^[[:space:]]*"[^"]+"[[:space:]]*=[[:space:]]*"[^"]+"/) next
+      spec = line; sub(/^[[:space:]]*"/, "", spec); sub(/".*$/, "", spec)
+      if (no_npm == "1" && spec ~ /^npm:/) next
+      ver = line; sub(/^[[:space:]]*"[^"]+"[[:space:]]*=[[:space:]]*"/, "", ver); sub(/".*$/, "", ver)
+      full_spec = (ver != "" && ver != "latest") ? (spec "@" ver) : spec
+
+      if (hint != "") {
+        m = split(hint, names, ",")
+      } else {
+        tail = spec
+        if (index(tail, "/") > 0) sub(/^.*\//, "", tail)
+        else sub(/^[^:]+:/, "", tail)
+        names[1] = tail
+        m = 1
+      }
+      for (j = 1; j <= m; j++) {
+        nm = names[j]
+        if (want[nm] && !seen[full_spec]++) {
+          out[nm] = full_spec
+        }
+      }
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        nm = reqs[i]
+        if (nm in out) print out[nm]
+      }
+    }
+  ' "$cfg"
+}
+
+# Delegate Linux non-bundle / --only installs to mise (aqua:/github:/npm: via mise.toml)
+# when mise is installed on host (or --use-mise is requested), avoiding hand-rolled HTML scraping.
+try_mise_install_fallback() {
+  [ "$IS_ANDROID" -eq 0 ] || return 1
+  [ "$HAS_MISE" -eq 1 ] || return 1
+  if [ "$USE_MISE" -eq 0 ] && [ "$USE_BUNDLE" -eq 1 ] && [ "$ONLY_SET" -eq 0 ]; then
+    return 1
+  fi
+
+  local mise_cfg=""
+  if [ -n "$SCRIPT_DIR" ] && [ -f "${SCRIPT_DIR}/mise.toml" ]; then
+    mise_cfg="${SCRIPT_DIR}/mise.toml"
+  else
+    local raw_base="${GITHUB_BASE/github.com/raw.githubusercontent.com}"
+    local fetched_cfg="${TMP_DIR}/mise.toml"
+    if fetch_optional "${raw_base}/${REPO}/${REF}/mise.toml" -o "$fetched_cfg" 2>/dev/null && [ -s "$fetched_cfg" ]; then
+      mise_cfg="$fetched_cfg"
+    fi
+  fi
+  [ -n "$mise_cfg" ] || return 1
+
+  local mise_jobs="$RANGE_JOBS"
+  [ "$mise_jobs" -lt 4 ] && mise_jobs=4
+
+  if [ "$ONLY_SET" -eq 1 ] && [ -n "$ONLY_TOOLS" ]; then
+    local -a mise_specs=()
+    local _spec
+    while IFS= read -r _spec; do
+      [ -n "$_spec" ] && mise_specs+=("$_spec")
+    done < <(lookup_mise_specs_from_toml "$mise_cfg" "$ONLY_TOOLS" "$NO_NPM")
+    [ "${#mise_specs[@]}" -gt 0 ] || return 1
+    echo "INFO: delegating selective install to mise (aqua/github/npm): ${mise_specs[*]}" >&2
+    MISE_CONFIG_FILE="$mise_cfg" mise install --yes --jobs "$mise_jobs" "${mise_specs[@]}" >/dev/null 2>&1 || return 1
+  elif [ "$MODE" = "full" ]; then
+    if [ "$NO_NPM" -eq 1 ]; then
+      local nonpm_cfg="${TMP_DIR}/mise.no-npm.toml"
+      grep -vE '^[[:space:]]*"npm:' "$mise_cfg" > "$nonpm_cfg" || cp "$mise_cfg" "$nonpm_cfg"
+      mise_cfg="$nonpm_cfg"
+    fi
+    echo "INFO: delegating full fallback install to mise (${mise_cfg})" >&2
+    MISE_CONFIG_FILE="$mise_cfg" mise install --yes --jobs "$mise_jobs" >/dev/null 2>&1 || return 1
+  else
+    return 1
+  fi
+
+  local mise_shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/mise}/shims"
+  if [ -d "$mise_shims" ]; then
+    export PATH="${mise_shims}:${PATH}"
+  fi
+  hash -r
+  return 0
+}
+
 # Fallback or --only / aarch64 / Android non-pkg mode: install requested binaries in parallel
 if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
+  try_mise_install_fallback || true
   init_gh_auth
   prefetch_manifest
 

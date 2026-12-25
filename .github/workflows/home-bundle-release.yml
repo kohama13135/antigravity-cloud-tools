@@ -23,7 +23,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download existing bundles and repack to home-extractable layout
+      - name: Ensure zstd is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+
+      - name: Download existing bundles and repack to home-extractable layout (.tar.gz + .tar.zst)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -40,30 +47,30 @@ jobs:
           for tier in minimal slim core android-dev full; do
             legacy="${tier}-linux-x86_64.tar.gz"
             home_bundle="${tier}-home-linux-x86_64.tar.gz"
+            home_zst="${tier}-home-linux-x86_64.tar.zst"
+            short_bundle="${tier}.tgz"
             if gh release download bundles-latest --pattern "$legacy" --dir "$WORK_DIR"; then
               ./scripts/build-home-bundle.sh \
                 --input "${WORK_DIR}/${legacy}" \
                 --output "${WORK_DIR}/${home_bundle}" \
+                --output-zst "${WORK_DIR}/${home_zst}" \
+                --alias "${WORK_DIR}/${short_bundle}" \
                 --agct ./bin/agct \
                 --sums "${WORK_DIR}/SHA256SUMS.txt"
 
-              # Smoke test zero-post-processing extraction into a clean HOME
-              TEST_HOME="$(mktemp -d)"
-              tar -xzf "${WORK_DIR}/${home_bundle}" -C "$TEST_HOME"
-              test ! -e "${TEST_HOME}/.local/bin/.bundle-meta"
-              HOME="$TEST_HOME" PATH="${TEST_HOME}/.local/bin:${PATH}" "${TEST_HOME}/.local/bin/agct" doctor
-              rm -rf "$TEST_HOME"
+              # Smoke test zero-post-processing extraction into clean HOME dirs (.tar.gz and .tar.zst)
+              for archive in "${WORK_DIR}/${home_bundle}" "${WORK_DIR}/${home_zst}"; do
+                TEST_HOME="$(mktemp -d)"
+                case "$archive" in
+                  *.tar.zst) tar --zstd -xf "$archive" -C "$TEST_HOME" ;;
+                  *)         tar -xzf "$archive" -C "$TEST_HOME" ;;
+                esac
+                test ! -e "${TEST_HOME}/.local/bin/.bundle-meta"
+                HOME="$TEST_HOME" PATH="${TEST_HOME}/.local/bin:${PATH}" "${TEST_HOME}/.local/bin/agct" doctor
+                rm -rf "$TEST_HOME"
+              done
 
-              UPLOAD_FILES+=("${WORK_DIR}/${home_bundle}")
-
-              # Publish short alias (<tier>.tgz) for ultra-short hash-pinned commands
-              short_bundle="${tier}.tgz"
-              cp "${WORK_DIR}/${home_bundle}" "${WORK_DIR}/${short_bundle}"
-              short_sha="$(sha256sum "${WORK_DIR}/${short_bundle}" | awk '{print $1}')"
-              awk -v f="$short_bundle" '$2 != f && $2 != ("*" f)' "${WORK_DIR}/SHA256SUMS.txt" > "${WORK_DIR}/sums.tmp"
-              printf '%s  %s\n' "$short_sha" "$short_bundle" >> "${WORK_DIR}/sums.tmp"
-              mv "${WORK_DIR}/sums.tmp" "${WORK_DIR}/SHA256SUMS.txt"
-              UPLOAD_FILES+=("${WORK_DIR}/${short_bundle}")
+              UPLOAD_FILES+=("${WORK_DIR}/${home_bundle}" "${WORK_DIR}/${home_zst}" "${WORK_DIR}/${short_bundle}")
             fi
           done
 
@@ -78,6 +85,6 @@ jobs:
             else
               gh release create "$SNAP_TAG" "${UPLOAD_FILES[@]}" \
                 --title "Prebuilt Bundles (${SNAP_TAG})" \
-                --notes "Pinned snapshot of zero-post-processing home-extractable bundles with agct."
+                --notes "Pinned snapshot of zero-post-processing home-extractable bundles (.tar.gz + .tar.zst) with agct."
             fi
           fi

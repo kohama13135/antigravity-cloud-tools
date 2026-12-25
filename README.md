@@ -5,12 +5,26 @@ Zero compilation — installs custom Python helpers and prebuilt binaries into `
 
 ## Quick Start (GitHub One-Liner)
 
-### Linux `x86_64` (Cloud Antigravity / Gemini Task — これ1本で完結)
+### Linux `x86_64` (Cloud Antigravity / Gemini Task — Canonical Entry Points)
 
-**Recommended single command** (no switching needed — works with current bundles today, auto-upgrades to Home-extractable bundles once published, skips download when already up-to-date, verifies SHA256 strictly, and passes strict `curl | bash` / `bash install.sh` execution policies):
+**Recommended: prebuilt bundle via `install.sh`** (uses `zstd` / `pyzstd` / early-bootstrapped `ouch` for the 420MB `.tar.zst` bundle, delegates multi-connection downloads to `aria2c` when installed or falls back to 8-way HTTP `Range`, overlaps `npm` install with bundle download, and verifies SHA256 strictly):
 
 ```bash
-U=https://github.com/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest B=~/.local/bin C=~/.cache/agct X=-linux-x86_64.tar.gz;mkdir -p "$C" "$B"&&S=$(curl -fsSL "$U/SHA256SUMS.txt")&&P=$(printf '%s\n' "$S"|awk -v h=full-home$X -v l=full$X '{sub(/^\*/,"",$2)}$2==h{a=$1}$2==l{b=$1}END{print a!=""?a" "h:b!=""?b" "l:""}')&&[ "$P" ]&&R=${P%% *}&&F=${P#* }&&{ grep -qxF "$R $F" ~/.local/bin/.agct-sha256 2>/dev/null||grep -qxF "$R $F" ~/.local/agct/.local/bin/.agct-sha256 2>/dev/null||{ curl -fsSL "$U/$F" -o "$C/$F"&&printf '%s  %s\n' "$R" "$C/$F"|sha256sum -c -&&case $F in *-home-*)T=~/.local/agct;mkdir -p "$T"&&tar -xzf "$C/$F" -C "$T"&&B=$T/.local/bin;;*)M=$B/.bundle-meta L=~/.local/lib/ai-kit;tar -xzf "$C/$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))&&rm -rf "$M";;esac&&printf '%s %s\n' "$R" "$F">"$B/.agct-sha256";};}&&rm -f "$C/$F"&&case $F in *-home-*)export PATH=~/.local/agct/.local/bin:$PATH;;*)export PATH="$B:$PATH";;esac
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --full && export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Companion CLI (`agct`)** — Python stdlib only for lifecycle management (`setup` / `update` / `auth` / `doctor`):
+
+```bash
+mkdir -p "$HOME/.local/bin" && curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/bin/agct -o "$HOME/.local/bin/agct" && chmod +x "$HOME/.local/bin/agct" && "$HOME/.local/bin/agct" setup full && export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Declarative `mise.toml` (`aqua:` / `github:` / `npm:`)** — single source of truth for reproducible individual installs with `mise.lock` (uses built-in `aqua:` registry verification where available, zero deprecated `ubi:`):
+
+```bash
+MISE_CONFIG_FILE=./mise.toml mise install --yes --jobs 8
+# Or delegate install.sh non-bundle / --only installs to mise automatically:
+bash install.sh --only jq,rg,gh --use-mise
 ```
 
 Optional GitHub private-repo login (always run separately from install to avoid execution-policy blocks):
@@ -19,19 +33,9 @@ Optional GitHub private-repo login (always run separately from install to avoid 
 env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protocol https --scopes repo --web && env -u GITHUB_TOKEN -u GH_TOKEN gh auth setup-git --hostname github.com
 ```
 
-Alternative modes (standard `install.sh` / direct `agct` / Docker):
-
-```bash
-# Standard install.sh one-liner (for environments that allow curl | bash):
-curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --full
-
-# Direct `agct` CLI bootstrap (Python stdlib only; setup / update / auth / doctor):
-mkdir -p "$HOME/.local/bin" && curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/bin/agct -o "$HOME/.local/bin/agct" && chmod +x "$HOME/.local/bin/agct" && "$HOME/.local/bin/agct" setup full && export PATH="$HOME/.local/bin:$PATH"
-```
-
 - **Bundled `agct` commands**: `agct setup [tier]` (install + PATH + GitHub auth), `agct update` (instant SHA256 skip when current), `agct auth` (browser OAuth, or non-interactive fine-grained PAT via `AGCT_GH_TOKEN` / `--token-file <path>`, or `--logout`), `agct doctor` (`--json` supported).
-- **Short-named Home bundles**: `.github/workflows/home-bundle-release.yml` also publishes `<tier>.tgz` aliases (identical to `<tier>-home-linux-x86_64.tar.gz`) in both `bundles-latest` and date-pinned `bundles-YYYYMMDD` releases; the Install Builder workbench fetches `SHA256SUMS.txt` via `/api/bundle-manifest` and emits an ultra-short hash-pinned single-line command automatically.
 - **Zero-command startup (GHCR / Dev Container)**: `.github/workflows/cloud-tools-image.yml` publishes pre-baked images to `ghcr.io/kohama13135/antigravity-cloud-tools:{full,core,slim,latest}` (also usable via `.devcontainer/devcontainer.json`). Local build: `docker build -f docker/Dockerfile.cloud-tools --build-arg TIER=full -t agct-tools .`
+- **Short-named Home bundles**: `.github/workflows/home-bundle-release.yml` also publishes `<tier>.tgz` aliases in `bundles-latest` and date-pinned `bundles-YYYYMMDD` releases for the Install Builder workbench.
 
 ### Android `aarch64` (`antigravity-android` / Termux)
 

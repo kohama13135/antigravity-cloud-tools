@@ -1,0 +1,126 @@
+# Declarative single source of truth for antigravity-cloud-tools upstream CLIs.
+# Designed for Linux x86_64 / aarch64 via `mise` (https://mise.jdx.dev):
+#   - Uses built-in `aqua:` registry (checksums, signatures, SLSA provenance) where standard.
+#   - Uses `github:` for standalone binaries outside the core aqua registry (never deprecated `ubi:`).
+#   - Uses `npm:` for Node/TypeScript CLI tools.
+#   - Inline `# bin: name[,alias]` comments declare CLI command names that differ
+#     from the repo/package tail (parsed by install.sh & agct as single source of truth).
+#
+# Run:
+#   MISE_CONFIG_FILE=./mise.toml mise install --yes --jobs 8
+# Lock checksums:
+#   MISE_CONFIG_FILE=./mise.toml mise lock
+#
+# Note: Prebuilt bundles (`bundles-latest`) remain the fastest cold-start path for ephemeral
+# Linux x86_64 cloud VMs. Android Bionic/Termux uses `pkg` via `install.sh`, and JVM tools
+# (`bundletool`, `apktool`, `jadx`, `uber-apk-signer`, `ktlint`) remain on the portable JAR path.
+
+[settings]
+lockfile = true
+
+[tools]
+# --- Minimal / Slim ---
+"aqua:astral-sh/uv" = "latest"
+"github:rtk-ai/rtk" = "latest"
+"aqua:BurntSushi/ripgrep" = "latest" # bin: rg
+"aqua:sharkdp/fd" = "latest"
+"github:XAMPPRocky/tokei" = "12.1.2"
+"aqua:eza-community/eza" = "latest"
+
+# --- Core ---
+"aqua:chmln/sd" = "latest"
+"aqua:mikefarah/yq" = "latest"
+"aqua:jqlang/jq" = "latest"
+"github:sibprogrammer/xq" = "latest"
+"aqua:casey/just" = "latest"
+"github:yshavit/mdq" = "latest"
+"github:mgdm/htmlq" = "latest"
+"aqua:Wilfred/difftastic" = "latest" # bin: difft
+"aqua:ast-grep/ast-grep" = "latest" # bin: ast-grep,sg
+"aqua:astral-sh/ruff" = "latest"
+
+# --- Android Dev (cross-platform CLI subset) ---
+"aqua:sharkdp/hyperfine" = "latest"
+"aqua:sharkdp/bat" = "latest"
+"aqua:dandavison/delta" = "latest"
+
+# --- Full: Data & Files ---
+"github:TomWright/dasel" = "latest"
+"github:your-tools/ruplacer" = "latest"
+"github:ayoisaiah/f2" = "latest"
+"github:lycheeverse/lychee" = "latest"
+"aqua:duckdb/duckdb" = "latest"
+"aqua:johnkerl/miller" = "latest" # bin: mlr
+"aqua:ouch-org/ouch" = "latest"
+"aqua:tomnomnom/gron" = "latest"
+"aqua:antonmedv/fx" = "latest"
+"github:theryangeary/choose" = "latest"
+
+# --- Full: Network, API & Transfer ---
+"aqua:ducaale/xh" = "latest"
+"github:vi/websocat" = "latest"
+"aqua:fullstorydev/grpcurl" = "latest"
+"github:mr-karan/doggo" = "latest"
+"github:svenstaro/miniserve" = "latest"
+"aqua:schollz/croc" = "latest"
+
+# --- Full: Git & Repo ---
+"aqua:cli/cli" = "latest" # bin: gh
+"aqua:jesseduffield/lazygit" = "latest"
+"aqua:gitleaks/gitleaks" = "latest"
+"aqua:orhun/git-cliff" = "latest"
+"github:tbillington/kondo" = "latest"
+
+# --- Full: Disk, System & Process ---
+"aqua:bootandy/dust" = "latest"
+"aqua:muesli/duf" = "latest"
+"aqua:dundee/gdu" = "latest"
+"aqua:ClementTsang/bottom" = "latest" # bin: btm
+"aqua:dalance/procs" = "latest"
+
+# --- Full: Workflow & Search ---
+"aqua:junegunn/fzf" = "latest"
+"aqua:ajeetdsouza/zoxide" = "latest"
+"aqua:watchexec/watchexec" = "latest"
+"aqua:tealdeer-rs/tealdeer" = "latest" # bin: tldr
+"aqua:direnv/direnv" = "latest"
+"aqua:charmbracelet/gum" = "latest"
+
+# --- Full: Security, Crypto & Certs ---
+"aqua:FiloSottile/age" = "latest" # bin: age,age-keygen
+"aqua:getsops/sops" = "latest"
+"github:mike-engel/jwt-cli" = "latest" # bin: jwt
+"aqua:smallstep/cli" = "latest" # bin: step
+"aqua:FiloSottile/mkcert" = "latest"
+
+# --- Full: Lightweight Everyday CLIs ---
+"aqua:sharkdp/hexyl" = "latest"
+"aqua:sharkdp/pastel" = "latest"
+"github:pemistahl/grex" = "latest"
+"aqua:tamasfe/taplo" = "latest"
+"github:dotenv-linter/dotenv-linter" = "latest"
+"aqua:mvdan/sh" = "latest" # bin: shfmt
+"aqua:koalaman/shellcheck" = "latest"
+"github:printfn/fend" = "latest"
+"github:bensadeh/tailspin" = "latest" # bin: tspin
+"github:hatoo/oha" = "latest"
+"github:sachaos/viddy" = "latest"
+"github:orf/gping" = "latest"
+"github:sorairolake/qrtool" = "latest"
+"aqua:charmbracelet/glow" = "latest"
+"github:MilesCranmer/rip2" = "latest" # bin: rip
+
+# --- Full: CI, Lint & Assets ---
+"aqua:biomejs/biome" = "latest"
+"aqua:rhysd/actionlint" = "latest"
+"github:zizmorcore/zizmor" = "latest"
+"aqua:google/osv-scanner" = "latest"
+"github:crate-ci/typos" = "latest"
+"aqua:boyter/scc" = "latest"
+"github:linebender/resvg" = "latest"
+"github:shssoichiro/oxipng" = "latest"
+
+# --- Full: Node / TypeScript CLIs ---
+"npm:typescript" = "latest" # bin: tsc
+"npm:tsx" = "latest"
+"npm:eslint" = "latest"

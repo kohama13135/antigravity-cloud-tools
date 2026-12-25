@@ -9,7 +9,7 @@ ARG TIER=full
 ARG BUNDLE_TAG=bundles-latest
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl git python3 \
+  && apt-get install -y --no-install-recommends ca-certificates curl git python3 zstd \
   && rm -rf /var/lib/apt/lists/*
 
 ENV PATH="/root/.local/bin:${PATH}"

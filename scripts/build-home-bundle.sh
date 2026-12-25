@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Repack a legacy bin-root bundle (<tier>-linux-x86_64.tar.gz) into a
-# zero-post-processing home-extractable bundle (<tier>-home-linux-x86_64.tar.gz)
-# that extracts cleanly with `tar -xzf <archive> -C ~`.
+# Repack a legacy bin-root bundle (<tier>-linux-x86_64.tar.gz) into
+# zero-post-processing home-extractable bundles:
+#   - <tier>-home-linux-x86_64.tar.gz  (extracts with `tar -xzf <archive> -C ~`)
+#   - <tier>-home-linux-x86_64.tar.zst (optional via --output-zst; `tar --zstd -xf <archive> -C ~`)
+#   - <tier>.tgz                       (optional short alias via --alias)
 #
-# Layout inside <tier>-home-linux-x86_64.tar.gz:
+# Layout inside home bundles:
 #   .local/bin/<all CLIs + agct + portable ai_kit wrappers>
 #   .local/lib/ai-kit/ai_kit/...
 #   .agents/skills/cloud-token-tools/SKILL.md (when present in source bundle)
@@ -11,23 +13,27 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: build-home-bundle.sh --input <legacy.tar.gz> --output <home.tar.gz> [--agct <path/to/agct>] [--sums <SHA256SUMS.txt>]
+Usage: build-home-bundle.sh --input <legacy.tar.gz> --output <home.tar.gz> [--output-zst <home.tar.zst>] [--alias <short.tgz>] [--agct <path/to/agct>] [--sums <SHA256SUMS.txt>]
 EOF
 }
 
 INPUT=""
 OUTPUT=""
+OUTPUT_ZST=""
+ALIAS_OUT=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGCT_BIN="${SCRIPT_DIR}/../bin/agct"
 SUMS_FILE=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --input)  INPUT="${2:?missing --input}"; shift 2 ;;
-    --output) OUTPUT="${2:?missing --output}"; shift 2 ;;
-    --agct)   AGCT_BIN="${2:?missing --agct}"; shift 2 ;;
-    --sums)   SUMS_FILE="${2:?missing --sums}"; shift 2 ;;
-    -h|--help) usage; exit 0 ;;
+    --input)      INPUT="${2:?missing --input}"; shift 2 ;;
+    --output)     OUTPUT="${2:?missing --output}"; shift 2 ;;
+    --output-zst) OUTPUT_ZST="${2:?missing --output-zst}"; shift 2 ;;
+    --alias)      ALIAS_OUT="${2:?missing --alias}"; shift 2 ;;
+    --agct)       AGCT_BIN="${2:?missing --agct}"; shift 2 ;;
+    --sums)       SUMS_FILE="${2:?missing --sums}"; shift 2 ;;
+    -h|--help)    usage; exit 0 ;;
     *) echo "Unknown arg: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
@@ -35,6 +41,10 @@ done
 [ -n "$INPUT" ] && [ -f "$INPUT" ] || { echo "ERROR: --input archive not found: $INPUT" >&2; exit 1; }
 [ -n "$OUTPUT" ] || { echo "ERROR: --output is required" >&2; exit 1; }
 [ -f "$AGCT_BIN" ] || { echo "ERROR: agct binary not found: $AGCT_BIN" >&2; exit 1; }
+if [ -n "$OUTPUT_ZST" ] && ! command -v zstd >/dev/null 2>&1; then
+  echo "ERROR: --output-zst requested but zstd is not installed." >&2
+  exit 1
+fi
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -47,38 +57,12 @@ mkdir -p "$BIN_STAGE" "$LIB_STAGE"
 
 tar -xzf "$INPUT" -C "$BIN_STAGE"
 
-if [ -d "${BIN_STAGE}/.bundle-meta" ]; then
-  if [ -d "${BIN_STAGE}/.bundle-meta/ai_kit" ]; then
-    rm -rf "${LIB_STAGE}/ai_kit"
-    mv "${BIN_STAGE}/.bundle-meta/ai_kit" "${LIB_STAGE}/ai_kit"
-  fi
-  if [ -f "${BIN_STAGE}/.bundle-meta/SKILL.md" ]; then
-    mkdir -p "$SKILL_STAGE"
-    mv "${BIN_STAGE}/.bundle-meta/SKILL.md" "${SKILL_STAGE}/SKILL.md"
-  fi
-  rm -rf "${BIN_STAGE}/.bundle-meta"
-fi
-
-# Ensure ai_kit wrappers resolve relative to BIN_DIR (../lib/ai-kit) and ~/.local/lib/ai-kit
-if [ -d "${LIB_STAGE}/ai_kit" ]; then
-  for entry in "peek-data:peek_data" "diff-struct:diff_struct" "fold-log:fold_log"; do
-    cmd="${entry%%:*}"
-    mod="${entry##*:}"
-    if [ -f "${BIN_STAGE}/${cmd}" ] && ! grep -q 'os.path.dirname(os.path.realpath(__file__))' "${BIN_STAGE}/${cmd}" 2>/dev/null; then
-      cat > "${BIN_STAGE}/${cmd}" <<'PYEOF'
-#!/usr/bin/env python3
-import os, sys
-_here = os.path.dirname(os.path.realpath(__file__))
-for _cand in (os.path.join(_here, "..", "lib", "ai-kit"), os.path.expanduser("~/.local/lib/ai-kit"), os.path.join(_here, ".bundle-meta")):
-    if os.path.isdir(_cand):
-        sys.path.insert(0, os.path.normpath(_cand))
-        break
-PYEOF
-      printf 'from ai_kit.%s import main\nraise SystemExit(main())\n' "$mod" >> "${BIN_STAGE}/${cmd}"
-      chmod +x "${BIN_STAGE}/${cmd}"
-    fi
-  done
-fi
+# Reuse agct finalize as single source of truth for .bundle-meta extraction and portable ai_kit wrappers
+python3 "$AGCT_BIN" finalize \
+  --bin-dir "$BIN_STAGE" \
+  --lib-dir "$LIB_STAGE" \
+  --skill-dir "$SKILL_STAGE" \
+  --with-skill >/dev/null
 
 # Bundle agct companion CLI into .local/bin/agct
 cp "$AGCT_BIN" "${BIN_STAGE}/agct"
@@ -87,18 +71,35 @@ chmod +x "${BIN_STAGE}/agct"
 # Remove empty lib dir if source bundle had no ai_kit
 rmdir "$LIB_STAGE" 2>/dev/null || true
 
-mkdir -p "$(dirname "$OUTPUT")"
 TOP_DIRS=(".local")
 [ -d "${STAGE}/.agents" ] && TOP_DIRS+=(".agents")
 
+mkdir -p "$(dirname "$OUTPUT")"
 tar -czf "$OUTPUT" -C "$STAGE" "${TOP_DIRS[@]}"
 
+if [ -n "$OUTPUT_ZST" ]; then
+  mkdir -p "$(dirname "$OUTPUT_ZST")"
+  tar -cf - -C "$STAGE" "${TOP_DIRS[@]}" | zstd -T0 -19 -q -f -o "$OUTPUT_ZST"
+fi
+
+if [ -n "$ALIAS_OUT" ] && [ "$ALIAS_OUT" != "$OUTPUT" ]; then
+  mkdir -p "$(dirname "$ALIAS_OUT")"
+  cp "$OUTPUT" "$ALIAS_OUT"
+fi
+
+record_sha256() {
+  local file="$1" sums="$2" name sha
+  name="$(basename "$file")"
+  sha="$(sha256sum "$file" | awk '{print $1}')"
+  mkdir -p "$(dirname "$sums")"
+  touch "$sums"
+  awk -v f="$name" '$2 != f && $2 != ("*" f)' "$sums" > "${WORK_DIR}/sums.tmp"
+  printf '%s  %s\n' "$sha" "$name" >> "${WORK_DIR}/sums.tmp"
+  mv "${WORK_DIR}/sums.tmp" "$sums"
+}
+
 if [ -n "$SUMS_FILE" ]; then
-  OUT_NAME="$(basename "$OUTPUT")"
-  SHA="$(sha256sum "$OUTPUT" | awk '{print $1}')"
-  mkdir -p "$(dirname "$SUMS_FILE")"
-  touch "$SUMS_FILE"
-  awk -v f="$OUT_NAME" '$2 != f && $2 != ("*" f)' "$SUMS_FILE" > "${WORK_DIR}/sums.tmp"
-  printf '%s  %s\n' "$SHA" "$OUT_NAME" >> "${WORK_DIR}/sums.tmp"
-  mv "${WORK_DIR}/sums.tmp" "$SUMS_FILE"
+  record_sha256 "$OUTPUT" "$SUMS_FILE"
+  [ -n "$OUTPUT_ZST" ] && record_sha256 "$OUTPUT_ZST" "$SUMS_FILE"
+  [ -n "$ALIAS_OUT" ]  && record_sha256 "$ALIAS_OUT" "$SUMS_FILE"
 fi
