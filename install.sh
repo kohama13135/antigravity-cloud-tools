@@ -9,7 +9,7 @@ set -euo pipefail
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
 #   curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --android-dev
-#   bash install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>]
+#   bash install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--no-npm] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>]
 #   bash install.sh --only rg,fd,adb,xq,jq,ktlint
 #   bash install.sh --check
 # Optional env vars:
@@ -24,6 +24,7 @@ set -euo pipefail
 #   GITHUB_TOKEN     Optional token to avoid GitHub API rate limits
 #   NO_RC            Set to 1 to skip editing shell startup files
 #   NO_PKG           Set to 1 to skip Termux/Android pkg installs
+#   NO_NPM           Set to 1 to skip npm CLI installs (tsc, tsx, eslint)
 #   NO_LINK          Set to 1 to skip symlinking commands into Android $PREFIX/bin
 #   NO_GH_LOGIN      Set to 1 to skip GitHub browser auth check/login after --full install
 #   GH_LOGIN         Set to 1 to run GitHub browser auth check/login regardless of install mode
@@ -39,6 +40,7 @@ BUNDLE_BASE="${GITHUB_BASE}/${REPO}/releases/download/${BUNDLE_TAG}"
 SKILL_DIR="${SKILL_DIR:-${HOME}/.agents/skills/cloud-token-tools}"
 NO_RC="${NO_RC:-0}"
 NO_PKG="${NO_PKG:-0}"
+NO_NPM="${NO_NPM:-0}"
 NO_LINK="${NO_LINK:-0}"
 NO_GH_LOGIN="${NO_GH_LOGIN:-0}"
 FORCE_GH_LOGIN="${GH_LOGIN:-0}"
@@ -76,6 +78,7 @@ while [ $# -gt 0 ]; do
       ;;
     --no-bundle)  USE_BUNDLE=0 ;;
     --no-pkg)     NO_PKG=1 ;;
+    --no-npm|--skip-npm) NO_NPM=1 ;;
     --no-link)    NO_LINK=1 ;;
     --force)      FORCE=1 ;;
     --update)     UPDATE_EXISTING=1 ;;
@@ -104,7 +107,7 @@ while [ $# -gt 0 ]; do
       USE_BUNDLE=0
       ;;
     -h|--help)
-      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--no-link] [--update | --no-update] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
+      echo "Usage: install.sh [--minimal | --slim | --ai-studio | --core | --android-dev | --full] [--fast | --no-verify | --verify] [--no-bundle] [--no-pkg] [--no-npm] [--no-link] [--update | --no-update] [--force] [--with-skill] [--no-rc] [--gh-login | --no-gh-login] [--ref <branch|tag>] [--only tool1,tool2] [--check]"
       exit 0
       ;;
     *)
@@ -2501,7 +2504,7 @@ for pid in "${PIDS[@]}"; do
   wait "$pid" || true
 done
 
-# TypeScript / Node CLI tools (installed via batched global npm when available)
+# TypeScript / Node CLI tools (user-prefix on Linux to avoid global /usr/local EACCES in AI Studio & sandboxes)
 install_npm_cli_tools() {
   local cmds=("tsc" "tsx" "eslint")
   local pkgs=()
@@ -2524,6 +2527,13 @@ install_npm_cli_tools() {
   done
   [ "${#pkgs[@]}" -gt 0 ] || return 0
 
+  if [ "$NO_NPM" -eq 1 ]; then
+    for cmd in "${targets[@]}"; do
+      printf '%s (skipped via --no-npm)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
+    done
+    return 0
+  fi
+
   if ! command -v npm >/dev/null 2>&1; then
     for cmd in "${targets[@]}"; do
       printf '%s (npm not found)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
@@ -2531,19 +2541,44 @@ install_npm_cli_tools() {
     return 0
   fi
 
-  echo "INFO: installing Node/TypeScript CLIs via npm: ${pkgs[*]}" >&2
-  if npm install -g "${pkgs[@]}" >/dev/null 2>&1; then
+  local npm_args=(install -g)
+  local npm_prefix=""
+  if [ "$IS_ANDROID" -eq 0 ]; then
+    if [ "$BIN_DIR" != "${BIN_DIR%/bin}" ]; then
+      npm_prefix="${BIN_DIR%/bin}"
+    else
+      npm_prefix="${HOME}/.local"
+    fi
+    mkdir -p "$npm_prefix"
+    npm_args+=(--prefix "$npm_prefix")
+  fi
+  npm_args+=(--no-audit --no-fund --prefer-offline "${pkgs[@]}")
+
+  local npm_log="${TMP_DIR}/npm_install.log"
+  if [ -n "$npm_prefix" ]; then
+    echo "INFO: installing Node/TypeScript CLIs into ${npm_prefix}: ${pkgs[*]}" >&2
+  else
+    echo "INFO: installing Node/TypeScript CLIs via npm: ${pkgs[*]}" >&2
+  fi
+  if npm "${npm_args[@]}" >"$npm_log" 2>&1; then
     if [ "$IS_ANDROID" -eq 1 ] && command -v agy-fix-paths >/dev/null 2>&1; then
       agy-fix-paths >/dev/null 2>&1 || true
     fi
     hash -r
     for cmd in "${targets[@]}"; do
-      if command -v "$cmd" >/dev/null 2>&1; then
+      if command -v "$cmd" >/dev/null 2>&1 || [ -x "${BIN_DIR}/${cmd}" ]; then
         : > "${STATUS_DIR}/added/${cmd}"
       fi
     done
   else
-    echo "WARN: npm install -g ${pkgs[*]} failed" >&2
+    local reason=""
+    reason="$(grep -E 'npm (ERR!|error)' "$npm_log" 2>/dev/null | tail -n 1 || true)"
+    [ -z "$reason" ] && reason="$(grep -v '^[[:space:]]*$' "$npm_log" 2>/dev/null | tail -n 1 || true)"
+    if [ -n "$reason" ]; then
+      echo "WARN: npm install failed (${pkgs[*]}): ${reason}" >&2
+    else
+      echo "WARN: npm install failed (${pkgs[*]})" >&2
+    fi
     for cmd in "${targets[@]}"; do
       printf '%s (npm install failed)\n' "$cmd" >> "${TMP_DIR}/skipped_tools"
     done

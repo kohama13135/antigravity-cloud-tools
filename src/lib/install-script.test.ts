@@ -1539,13 +1539,25 @@ test('Node/TypeScript CLIs: --only tsc,tsx,eslint batches npm install -g and pas
     path.join(shimDir, 'npm'),
     `#!/usr/bin/env bash
 echo "$*" >> "${npmLog}"
+if [ "\${MOCK_NPM_FAIL:-0}" = "1" ]; then
+  echo "npm ERR! EACCES simulated failure" >&2
+  exit 1
+fi
 if [ "$1" = "install" ] && [ "$2" = "-g" ]; then
   shift 2
-  for p in "$@"; do
-    cmd="$p"
-    [ "$p" = "typescript" ] && cmd="tsc"
-    printf '#!/usr/bin/env bash\\necho "%s mock-1.0.0"\\n' "$cmd" > "${binDir}/$cmd"
-    chmod +x "${binDir}/$cmd"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --prefix) shift 2 ;;
+      --*) shift ;;
+      *)
+        p="$1"
+        shift
+        cmd="$p"
+        [ "$p" = "typescript" ] && cmd="tsc"
+        printf '#!/usr/bin/env bash\\necho "%s mock-1.0.0"\\n' "$cmd" > "${binDir}/$cmd"
+        chmod +x "${binDir}/$cmd"
+        ;;
+    esac
   done
 fi
 `,
@@ -1580,7 +1592,7 @@ fi
     assert.equal(res.exitCode, 0, res.stderr);
     const npmCalls = fs.readFileSync(npmLog, 'utf8').trim().split('\n').filter(Boolean);
     assert.equal(npmCalls.length, 1, `Expected 1 batched npm call, got ${npmCalls.length}`);
-    assert.equal(npmCalls[0], 'install -g typescript tsx eslint');
+    assert.equal(npmCalls[0], `install -g --prefix ${path.join(tmpHome, '.local')} --no-audit --no-fund --prefer-offline typescript tsx eslint`);
 
     const checkRes = await runInstall(['--check'], {
       HOME: tmpHome,
@@ -1591,6 +1603,33 @@ fi
     for (const cmd of ['tsc', 'tsx', 'eslint']) {
       assert.match(checkRes.stdout, new RegExp(`OK\\t${cmd}\\s+`));
     }
+
+    // --no-npm skips npm entirely and failure logs surface actual npm ERR! reason
+    for (const cmd of ['tsc', 'tsx', 'eslint']) fs.unlinkSync(path.join(binDir, cmd));
+    fs.writeFileSync(npmLog, '');
+    const skipNpmRes = await runInstall(['--only', 'tsc,eslint', '--no-npm', '--force'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(skipNpmRes.exitCode, 0, skipNpmRes.stderr);
+    assert.equal(fs.readFileSync(npmLog, 'utf8').trim(), '');
+    assert.match(skipNpmRes.stdout, /skipped via --no-npm/);
+
+    const failNpmRes = await runInstall(['--only', 'tsc', '--force'], {
+      HOME: tmpHome,
+      BIN_DIR: binDir,
+      LIB_DIR: libDir,
+      MOCK_NPM_FAIL: '1',
+      PATH: `${shimDir}:${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GITHUB_BASE: srv.baseUrl,
+      GITHUB_API_BASE: srv.baseUrl,
+    });
+    assert.equal(failNpmRes.exitCode, 0);
+    assert.match(failNpmRes.stderr, /EACCES simulated failure/);
   } finally {
     await srv.close();
     fs.rmSync(tmpHome, { recursive: true, force: true });
@@ -2211,7 +2250,7 @@ test('installCommands emits newline-free 1-line safe steps, separates --no-gh-lo
     downloadTarget: 'cwd',
   });
   assert.equal(/[\r\n]/.test(oneliner), false);
-  assert.match(oneliner, /\/v0\.2\.0\/install\.sh \| bash -s -- --full --ref v0\.2\.0$/);
+  assert.match(oneliner, /\/v0\.2\.0\/install\.sh \| bash -s -- --full --ref v0\.2\.0 && export PATH="\$HOME\/\.local\/bin:\$PATH"$/);
 
   const sanitizedOnly = buildOneLinerCommand({
     platform: 'linux',
@@ -2224,6 +2263,7 @@ test('installCommands emits newline-free 1-line safe steps, separates --no-gh-lo
     noBundle: false,
     noGhLogin: false,
     noPkg: false,
+    noNpm: true,
     noLink: false,
     force: false,
     noRc: false,
@@ -2231,7 +2271,7 @@ test('installCommands emits newline-free 1-line safe steps, separates --no-gh-lo
     useCache: false,
     downloadTarget: 'cwd',
   });
-  assert.match(sanitizedOnly, /--only fzf,ouch$/);
+  assert.match(sanitizedOnly, /--only fzf,ouch --no-npm && export PATH="\$HOME\/\.local\/bin:\$PATH"$/);
   assert.doesNotMatch(sanitizedOnly, /rm -rf/);
 });
 

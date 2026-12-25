@@ -22,6 +22,7 @@ export interface InstallCommandOptions {
   noBundle: boolean;
   noGhLogin: boolean;
   noPkg: boolean;
+  noNpm?: boolean;
   noLink: boolean;
   force: boolean;
   noRc: boolean;
@@ -89,6 +90,7 @@ function buildShellArgs(
     if (opts.mode === 'ai-studio' && opts.verify) args.push('--verify');
     if (opts.mode !== 'ai-studio' && opts.fast) args.push('--fast');
     if (opts.noBundle) args.push('--no-bundle');
+    if (opts.noNpm) args.push('--no-npm');
     if (opts.noGhLogin || forceNoGhLogin) args.push('--no-gh-login');
   } else if (opts.platform === 'android') {
     if (opts.noPkg) args.push('--no-pkg');
@@ -121,7 +123,8 @@ export function buildOneLinerCommand(opts: InstallCommandOptions): string {
 
   const args = buildShellArgs(opts, cleanRef, false);
   const urlRef = cleanRef || 'main';
-  return `curl -fsSL ${REPO_RAW_BASE}/${urlRef}/install.sh | bash -s -- ${args.join(' ')}`;
+  const base = `curl -fsSL ${REPO_RAW_BASE}/${urlRef}/install.sh | bash -s -- ${args.join(' ')}`;
+  return opts.platform === 'linux' ? `${base} && export PATH="$HOME/.local/bin:$PATH"` : base;
 }
 
 export type BundleLayout = 'legacy' | 'home';
@@ -386,10 +389,13 @@ export function buildPinnedBundleCommand(
   const includeGhAuth = pinned.includeGhAuth ?? false;
 
   if (pinned.layout === 'short-home' || pinned.layout === 'home') {
-    const mkdirTargets = isCwd ? '~/.local/agct' : '~/.cache/agct ~/.local/agct';
+    const vars = isCwd
+      ? `F=${filePath} T=~/.local/agct`
+      : `C=~/.cache/agct T=~/.local/agct F=$C/${file}`;
+    const mkdirTargets = isCwd ? '"$T"' : '"$C" "$T"';
     const cleanup = opts.useCache ? '' : '&&rm -f "$F"';
     const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
-    return `F=${filePath} T=~/.local/agct;mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C "$T"${cleanup}&&export PATH="$T/.local/bin:$PATH"${ghPart}`;
+    return `${vars};mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C "$T"${cleanup}&&export PATH="$T/.local/bin:$PATH"${ghPart}`;
   }
 
   const mkdirTargets = isCwd ? '"$B"' : '~/.cache/agct "$B"';

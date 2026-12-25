@@ -78,7 +78,7 @@ const MODE_INFO: {
     id: 'full',
     label: 'Full Toolbox',
     flag: '--full',
-    size: '80 CLIs (Core + Android + 47 Utilities)',
+    size: '91 CLIs（Core + Android + 追加 58 種）',
     useCase: '超軽量常備15種・データ処理・API/DNS・Git保守・ディスク監視・時短・暗号/証明書まで全部入り',
   },
   {
@@ -408,7 +408,7 @@ export function InstallBuilder({
               <code className="font-mono text-slate-700">--core</code> は軽量のまま維持しつつ、<code className="font-mono text-slate-700">--full</code> に6分野・{newToolCount}種の静的CLIツールを追加（合計 <span className="font-mono tabular-nums text-slate-700">{TOOL_CATALOG.length}</span> 種）。Linux x86_64 ではスクリプト不要の <code className="font-mono text-slate-700">tar</code> 直接展開＋任意の GitHub ブラウザ連携に対応します。
             </p>
           </div>
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-md max-w-full">
             <button
               type="button"
               onClick={() => setPlatform('linux')}
@@ -857,13 +857,13 @@ export function InstallBuilder({
                   </button>
                 </div>
               </div>
-              <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+              <pre className="px-4 py-3 text-xs leading-relaxed font-mono whitespace-pre-wrap break-all select-all">
                 {displayedUniversalCommand}
               </pre>
               <div className="px-4 py-2 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
                 {showingPinned
-                  ? `取得元: ${manifestState.bundleFile}（sha256: ${manifestState.sha256.slice(0, 12)}…）。認証・env -u・ヒアストリング（<<<）を完全分離し、標準パイプ＋SHA256検証のみで導入します。`
-                  : '認証・env -u・ヒアストリング（<<<）を含まないため厳格な実行ポリシーを通過しやすく、新旧バンドルも自動判定します。'}
+                  ? `取得元: ${manifestState.bundleFile}（sha256: ${manifestState.sha256.slice(0, 12)}…）→ 展開先: ~/.local/agct。認証・env -u・ヒアストリング（<<<）を完全分離し、標準パイプ＋SHA256検証のみで導入します。`
+                  : '展開先: ~/.local/agct（新旧自動判定）。認証・env -u・ヒアストリング（<<<）を含まないため厳格な実行ポリシーを通過しやすい構成です。'}
               </div>
             </div>
 
@@ -871,6 +871,7 @@ export function InstallBuilder({
             <div className="border border-slate-200 bg-white rounded-md overflow-hidden">
               <button
                 type="button"
+                aria-expanded={showFallbackSteps}
                 onClick={() => setShowFallbackSteps((v) => !v)}
                 className="w-full flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs hover:bg-slate-50 transition-colors"
               >
@@ -893,8 +894,8 @@ export function InstallBuilder({
                   </p>
                   {fallbackAtomicSteps.map((step) => (
                     <div key={step.id} className="rounded bg-slate-900 text-slate-100 overflow-hidden">
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800 text-[11px]">
-                        <span className="font-medium text-slate-200">{step.label}</span>
+                      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-800 text-[11px]">
+                        <span className="font-medium text-slate-200 min-w-0">{step.label}</span>
                         <button
                           type="button"
                           onClick={() => handleCopyStep(`fb-${step.id}`, step.command)}
@@ -908,7 +909,7 @@ export function InstallBuilder({
                           {copiedStep === `fb-${step.id}` ? 'Copied' : 'Copy'}
                         </button>
                       </div>
-                      <pre className="px-3 py-2 text-xs font-mono overflow-x-auto">{step.command}</pre>
+                      <pre className="px-3 py-2 text-xs font-mono whitespace-pre-wrap break-all select-all">{step.command}</pre>
                     </div>
                   ))}
                 </div>
@@ -947,8 +948,8 @@ export function InstallBuilder({
                   ))}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
-                <span className="overflow-x-auto">{authCommand}</span>
+              <div className="flex items-start justify-between gap-3 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
+                <span className="flex-1 min-w-0 break-all select-all">{authCommand}</span>
                 <button
                   type="button"
                   onClick={() => handleCopyStep('separate-gh-auth', authCommand)}
@@ -968,6 +969,7 @@ export function InstallBuilder({
               <div className="flex flex-wrap items-center gap-4">
                 <button
                   type="button"
+                  aria-expanded={showContainerMode}
                   onClick={() => setShowContainerMode((v) => !v)}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:text-teal-950 transition-colors"
                 >
@@ -980,6 +982,7 @@ export function InstallBuilder({
                 </button>
                 <button
                   type="button"
+                  aria-expanded={showAdvancedModes}
                   onClick={() => setShowAdvancedModes((v) => !v)}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors"
                 >
@@ -1013,8 +1016,8 @@ export function InstallBuilder({
                   GitHub Actions で事前ビルドしたコンテナイメージを使えば、起動した瞬間から全ツール・<code className="font-mono text-slate-800">agct</code>・<code className="font-mono text-slate-800">PATH</code> が揃います（<code className="font-mono text-slate-800">main</code> 反映後に公開）。
                 </p>
                 <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
-                    <span className="overflow-x-auto">{dockerRunCommand}</span>
+                  <div className="flex items-start justify-between gap-3 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
+                    <span className="flex-1 min-w-0 break-all select-all">{dockerRunCommand}</span>
                     <button
                       type="button"
                       onClick={() => handleCopyStep('docker-run', dockerRunCommand)}
@@ -1024,8 +1027,8 @@ export function InstallBuilder({
                       {copiedStep === 'docker-run' ? 'Copied' : 'Copy'}
                     </button>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
-                    <span className="overflow-x-auto">{devcontainerSnippet}</span>
+                  <div className="flex items-start justify-between gap-3 bg-slate-900 text-slate-100 rounded px-3 py-2 text-xs font-mono">
+                    <span className="flex-1 min-w-0 break-all select-all">{devcontainerSnippet}</span>
                     <button
                       type="button"
                       onClick={() => handleCopyStep('devcontainer', devcontainerSnippet)}
@@ -1083,7 +1086,7 @@ export function InstallBuilder({
                   </button>
                 </div>
               </div>
-              <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+              <pre className="px-4 py-3 text-xs leading-relaxed font-mono whitespace-pre-wrap break-all select-all">
                 {agctBootstrapCommand}
               </pre>
               <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
@@ -1218,7 +1221,7 @@ export function InstallBuilder({
                     </button>
                   </div>
                 </div>
-                <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+                <pre className="px-4 py-3 text-xs leading-relaxed font-mono whitespace-pre-wrap break-all select-all">
                   {compactBundleCommand}
                 </pre>
                 <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
@@ -1290,7 +1293,7 @@ export function InstallBuilder({
                       {copiedStep === step.id ? 'Copied' : 'Copy 1-line'}
                     </button>
                   </div>
-                  <pre className="px-4 py-3 text-xs leading-relaxed font-mono overflow-x-auto">
+                  <pre className="px-4 py-3 text-xs leading-relaxed font-mono whitespace-pre-wrap break-all select-all">
                     {step.command}
                   </pre>
                   <div className="px-4 py-1.5 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
@@ -1365,7 +1368,7 @@ export function InstallBuilder({
                 {copied ? 'Copied' : 'Copy command'}
               </button>
             </div>
-            <pre className="p-4 text-xs leading-relaxed font-mono overflow-x-auto">{command}</pre>
+            <pre className="p-4 text-xs leading-relaxed font-mono whitespace-pre-wrap break-all select-all">{command}</pre>
           </div>
         )}
       </div>
