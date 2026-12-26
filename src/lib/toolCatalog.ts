@@ -866,6 +866,33 @@ export const TOOL_CATALOG: CatalogTool[] = [
     linuxSource: 'mgdm/htmlq',
     androidSource: 'cargo fallback',
   },
+  {
+    cmd: 'git-lfs',
+    tier: 'full',
+    category: 'git-repo',
+    purpose: 'Gitで大容量バイナリ・アセットファイルを効率的に管理',
+    linuxSource: 'git-lfs/git-lfs',
+    androidSource: 'Termux pkg (git-lfs)',
+    isNew: true,
+  },
+  {
+    cmd: 'dos2unix',
+    tier: 'full',
+    category: 'file-data',
+    purpose: 'テキストファイルの改行コード（CRLF/LF/CR）を高速変換',
+    linuxSource: 'System dos2unix',
+    androidSource: 'Termux pkg (dos2unix)',
+    isNew: true,
+  },
+  {
+    cmd: 'lsof',
+    tier: 'full',
+    category: 'disk-system',
+    purpose: '開いているファイル・使用中ポート/ソケットのプロセスを特定',
+    linuxSource: 'System lsof',
+    androidSource: 'Termux pkg (lsof)',
+    isNew: true,
+  },
 ];
 
 export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
