@@ -48,7 +48,7 @@ export const CATEGORY_LABELS: Record<ToolCategory, string> = {
 };
 
 export const TOOL_CATALOG: CatalogTool[] = [
-  // 0. Ultra-Lightweight (~0.7–4 MB) Zero-Dep Everyday Single Binaries (15 tools)
+  // 0. Ultra-Lightweight (~0.7–4 MB) Zero-Dep Everyday Single Binaries (24 tools)
   {
     cmd: 'hexyl',
     tier: 'full',
@@ -199,6 +199,96 @@ export const TOOL_CATALOG: CatalogTool[] = [
     androidSource: 'Termux pkg (glow)',
     isNew: true,
   },
+  {
+    cmd: 'csview',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~0.8 MB',
+    purpose: '日本語・絵文字の幅も崩れない超高速CSV/TSVテーブルビューア',
+    linuxSource: 'wfxr/csview musl',
+    androidSource: 'Termux pkg (csview)',
+    isNew: true,
+  },
+  {
+    cmd: 'hck',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~1.0 MB',
+    purpose: '正規表現区切り＆列並び替え対応の爆速 cut 代替',
+    linuxSource: 'sstadick/hck musl',
+    androidSource: 'sstadick/hck ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'dysk',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~1.2 MB',
+    purpose: 'FS種別・使用率バー・JSON出力対応の見やすい現代版 df 代替',
+    linuxSource: 'Canop/dysk musl',
+    androidSource: 'Canop/dysk ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'erd',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~1.5 MB',
+    purpose: '.gitignore対応・サイズ表示付きの高速ツリー表示（erdtree）',
+    linuxSource: 'solidiquis/erdtree musl',
+    androidSource: 'solidiquis/erdtree ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'sad',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~1.5 MB',
+    purpose: '置換差分を事前プレビューできる安全な一括置換 sed 代替',
+    linuxSource: 'ms-jpq/sad musl zip',
+    androidSource: 'ms-jpq/sad ARM64 musl zip',
+    isNew: true,
+  },
+  {
+    cmd: 'jaq',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~2.0–3.9 MB',
+    purpose: '巨大JSONを省メモリ・高速処理できる純Rust製 jq クローン',
+    linuxSource: '01mf02/jaq musl',
+    androidSource: '01mf02/jaq ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'git-absorb',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~1.0 MB',
+    purpose: '変更箇所を適切な過去コミットへ自動 fixup 振り分け（rebase 手間削減）',
+    linuxSource: 'tummychow/git-absorb musl',
+    androidSource: 'tummychow/git-absorb ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'jnv',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~1.2 MB',
+    purpose: '補完＆ライブプレビュー付きで jq フィルタを対話作成・探索',
+    linuxSource: 'ynqa/jnv musl .tar.xz',
+    androidSource: 'Linuxのみ (ARM64はgnu)',
+    isNew: true,
+  },
+  {
+    cmd: 'xcp',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~1.5 MB',
+    purpose: '並列コピー・進捗バー・.gitignore対応の高速 cp 代替',
+    linuxSource: 'tarka/xcp musl',
+    androidSource: 'tarka/xcp ARM64 musl',
+    isNew: true,
+  },
 
   // A. File & Data Processing (5 new + existing full data tools)
   {
@@ -279,6 +369,16 @@ export const TOOL_CATALOG: CatalogTool[] = [
     purpose: 'curlより簡潔でカラー出力も見やすい高速REST/HTTPテストクライアント（HTTPie互換）',
     linuxSource: 'ducaale/xh musl',
     androidSource: 'Termux pkg (xh)',
+    isNew: true,
+  },
+  {
+    cmd: 'hurl',
+    tier: 'full',
+    category: 'network-api',
+    sizeHint: '~3.0 MB',
+    purpose: 'プレーンテキストでHTTP/API結合＆シナリオテストを自動実行（CI直結）',
+    linuxSource: 'Orange-OpenSource/hurl gnu',
+    androidSource: 'Linuxのみ (glibc)',
     isNew: true,
   },
   {
@@ -370,6 +470,46 @@ export const TOOL_CATALOG: CatalogTool[] = [
     purpose: 'JS/TS/JSON/CSSを爆速で静的解析・整形する統合リンター＆フォーマッター',
     linuxSource: 'biomejs/biome musl',
     androidSource: 'Termux pkg (biome2)',
+    isNew: true,
+  },
+  {
+    cmd: 'oxlint',
+    tier: 'full',
+    category: 'git-repo',
+    sizeHint: '~6.4 MB',
+    purpose: 'ESLintの50〜100倍速いRust製JS/TS/Reactリンター（日常Lintの高速置換候補）',
+    linuxSource: 'oxc-project/oxc musl',
+    androidSource: 'oxc-project/oxc ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'dprint',
+    tier: 'full',
+    category: 'git-repo',
+    sizeHint: '~5–8 MB',
+    purpose: 'TS/JSON/MD/TOML/CSSを爆速整形するプラグイン式フォーマッター（Prettier置換候補）',
+    linuxSource: 'dprint/dprint musl zip',
+    androidSource: 'dprint/dprint ARM64 musl zip',
+    isNew: true,
+  },
+  {
+    cmd: 'rumdl',
+    tier: 'full',
+    category: 'git-repo',
+    sizeHint: '~4–7 MB',
+    purpose: 'Node不要・超高速Rust製Markdownリンター＆自動整形（markdownlint置換）',
+    linuxSource: 'rvben/rumdl musl',
+    androidSource: 'rvben/rumdl ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'lefthook',
+    tier: 'full',
+    category: 'git-repo',
+    sizeHint: '~5.6 MB',
+    purpose: '並列実行のGo製Git hooksランナー（husky + lint-staged の軽量置換）',
+    linuxSource: 'evilmartians/lefthook .gz',
+    androidSource: 'evilmartians/lefthook ARM64 .gz',
     isNew: true,
   },
   {
@@ -897,10 +1037,11 @@ export const TOOL_CATALOG: CatalogTool[] = [
 
 export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   {
-    label: '超軽量・とりあえず常備 (15種)',
+    label: '超軽量・とりあえず常備 (24種)',
     tools: [
       'hexyl', 'rip', 'dotenv-linter', 'grex', 'pastel', 'fend', 'tspin',
       'qrtool', 'gping', 'taplo', 'shellcheck', 'oha', 'shfmt', 'viddy', 'glow',
+      'csview', 'hck', 'dysk', 'erd', 'sad', 'jaq', 'git-absorb', 'jnv', 'xcp',
     ],
   },
   {
@@ -921,7 +1062,7 @@ export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   },
   {
     label: 'CI・品質ゲート (Web/PWA)',
-    tools: ['biome', 'tsc', 'tsx', 'eslint', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'taplo'],
+    tools: ['biome', 'oxlint', 'dprint', 'rumdl', 'lefthook', 'hurl', 'tsc', 'tsx', 'eslint', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'taplo'],
   },
   {
     label: 'ディスク & システム監視',

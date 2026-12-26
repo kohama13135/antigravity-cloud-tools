@@ -27,6 +27,7 @@ import {
   type JobsPreset,
 } from '../lib/installCommands';
 import { copyTextToClipboard } from '../lib/clipboard';
+import { AiStudioGuide } from './AiStudioGuide';
 
 const JOBS_PRESETS: { id: JobsPreset; label: string }[] = [
   { id: 'auto', label: 'Auto (6–12)' },
@@ -78,8 +79,8 @@ const MODE_INFO: {
     id: 'full',
     label: 'Full Toolbox',
     flag: '--full',
-    size: '91 CLIs（Core + Android + 追加 58 種）',
-    useCase: '超軽量常備15種・データ処理・API/DNS・Git保守・ディスク監視・時短・暗号/証明書まで全部入り',
+    size: '105 CLIs（Core + Android + 追加 72 種）',
+    useCase: '超軽量常備24種・oxlint/dprint/rumdl/lefthook/hurl・API/DNS・Git保守・監視・暗号まで全部入り',
   },
   {
     id: 'android-dev',
@@ -135,6 +136,7 @@ export function InstallBuilder({
   initialMode = 'full',
 }: InstallBuilderProps) {
   const [platform, setPlatform] = useState<Platform>(initialPlatform);
+  const [builderTab, setBuilderTab] = useState<Platform | 'ai-studio'>(initialPlatform);
   const [mode, setMode] = useState<InstallMode>(initialMode);
   const [selectedTools, setSelectedTools] = useState<string[]>([
     'fzf', 'zoxide', 'watchexec', 'tldr', 'ouch', 'xh', 'dust', 'lazygit', 'age',
@@ -411,9 +413,12 @@ export function InstallBuilder({
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-md max-w-full">
             <button
               type="button"
-              onClick={() => setPlatform('linux')}
+              onClick={() => {
+                setBuilderTab('linux');
+                setPlatform('linux');
+              }}
               className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
-                platform === 'linux'
+                builderTab === 'linux'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -423,11 +428,25 @@ export function InstallBuilder({
             <button
               type="button"
               onClick={() => {
+                setBuilderTab('ai-studio');
+              }}
+              className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                builderTab === 'ai-studio'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Google AI Studio
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBuilderTab('android');
                 setPlatform('android');
                 if (mode === 'ai-studio') setMode('full');
               }}
               className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
-                platform === 'android'
+                builderTab === 'android'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -436,9 +455,12 @@ export function InstallBuilder({
             </button>
             <button
               type="button"
-              onClick={() => setPlatform('windows')}
+              onClick={() => {
+                setBuilderTab('windows');
+                setPlatform('windows');
+              }}
               className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
-                platform === 'windows'
+                builderTab === 'windows'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -448,7 +470,9 @@ export function InstallBuilder({
           </div>
         </div>
 
-        {(platform === 'linux' || platform === 'android') && (
+        {builderTab === 'ai-studio' && <AiStudioGuide />}
+
+        {builderTab !== 'ai-studio' && (platform === 'linux' || platform === 'android') && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-1.5">
               {MODE_INFO.map((m) => (
@@ -673,7 +697,7 @@ export function InstallBuilder({
           </div>
         )}
 
-        {platform === 'windows' && (
+        {builderTab !== 'ai-studio' && platform === 'windows' && (
           <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
             <input
               type="checkbox"
@@ -685,9 +709,10 @@ export function InstallBuilder({
           </label>
         )}
 
-        {(platform !== 'linux' ||
-          effectiveDeliveryMode !== 'universal' ||
-          showAdvancedModes) && (
+        {builderTab !== 'ai-studio' &&
+          (platform !== 'linux' ||
+            effectiveDeliveryMode !== 'universal' ||
+            showAdvancedModes) && (
         <div className="flex flex-wrap items-end justify-between gap-4">
           {effectiveDeliveryMode !== 'universal' &&
           effectiveDeliveryMode !== 'bundle-direct' ? (
@@ -807,7 +832,7 @@ export function InstallBuilder({
         </div>
         )}
 
-        {platform === 'linux' && effectiveDeliveryMode === 'universal' ? (
+        {builderTab === 'ai-studio' ? null : platform === 'linux' && effectiveDeliveryMode === 'universal' ? (
           <div className="space-y-3">
             {/* Card A: Auth-free policy-safe shortest 1-liner */}
             <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">

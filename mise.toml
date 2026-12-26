@@ -109,9 +109,23 @@ lockfile = true
 "github:sorairolake/qrtool" = "latest"
 "aqua:charmbracelet/glow" = "latest"
 "github:MilesCranmer/rip2" = "latest" # bin: rip
+"github:Canop/dysk" = "latest"
+"github:wfxr/csview" = "latest"
+"github:solidiquis/erdtree" = "latest" # bin: erd
+"github:ms-jpq/sad" = "latest"
+"github:sstadick/hck" = "latest"
+"github:01mf02/jaq" = "latest"
+"github:tummychow/git-absorb" = "latest"
+"github:tarka/xcp" = "latest"
+"github:ynqa/jnv" = "latest"
 
 # --- Full: CI, Lint & Assets ---
 "aqua:biomejs/biome" = "latest"
+"github:oxc-project/oxc" = "latest" # bin: oxlint
+"github:dprint/dprint" = "latest"
+"github:rvben/rumdl" = "latest"
+"github:evilmartians/lefthook" = "latest"
+"github:Orange-OpenSource/hurl" = "latest"
 "aqua:rhysd/actionlint" = "latest"
 "github:zizmorcore/zizmor" = "latest"
 "aqua:google/osv-scanner" = "latest"

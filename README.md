@@ -37,6 +37,16 @@ env -u GITHUB_TOKEN -u GH_TOKEN gh auth login --hostname github.com --git-protoc
 - **Zero-command startup (GHCR / Dev Container)**: `.github/workflows/cloud-tools-image.yml` publishes pre-baked images to `ghcr.io/kohama13135/antigravity-cloud-tools:{full,core,slim,latest}` (also usable via `.devcontainer/devcontainer.json`). Local build: `docker build -f docker/Dockerfile.cloud-tools --build-arg TIER=full -t agct-tools .`
 - **Short-named Home bundles**: `.github/workflows/home-bundle-release.yml` also publishes `<tier>.tgz` aliases in `bundles-latest` and date-pinned `bundles-YYYYMMDD` releases for the Install Builder workbench.
 
+### Google AI Studio (Auto Diff Install — Web & Android)
+
+Google AI Studio runs its own managed container images (`.devcontainer/devcontainer.json` and `docker/Dockerfile.cloud-tools` are not auto-applied). Paste this **single command** to detect the container (`web` / `android`), list host tools (`node`, `bun`, `firebase`, `playwright-cli`, `tsx`, `ffmpeg`, `java`, `gradle`, `adb`, etc.), install **only the missing diff** via `install.sh --only`, refresh `PATH`, and verify:
+
+```bash
+bash scripts/ai-studio-setup.sh --profile both && export PATH="$HOME/.local/bin:$PATH" && (bash ./install.sh --check | head -n 30)
+```
+
+Options: change `--profile both` to `web` or `android`; add `--check` (read-only audit), `--dry-run`, `--no-npm` (skip `tsc`/`tsx`/`eslint`), `--no-rc`, `--with-skill`, `--jobs <N>`, or `--ref <branch|tag>`. Interactive builders (including the single-paste remote `curl` variant and optional GitHub auth) are available under **Install Builder → Google AI Studio**.
+
 ### Android `aarch64` (`antigravity-android` / Termux)
 
 ```bash
@@ -75,7 +85,7 @@ Syncs the 13 custom Python commands (`bin/*` + `ai-kit`) into `%USERPROFILE%\.lo
 | **Android Dev** | `bash install.sh --android-dev` | Core + lightweight Android app dev tools: `adb`/`fastboot`, `aapt2`, `apksigner`, `sqlite3`, `hyperfine`, `bat`, `delta`, `ktlint`, `bundletool`, `apktool`, `jadx`, `uber-apk-signer` |
 | **Slim** | `bash install.sh --slim` | 13 custom commands + `rtk`, `rg`, `fd`, `tokei`, `eza` (ultra-lightweight repo search/inspect) |
 | **Minimal** | `bash install.sh --minimal` | 13 custom commands + `uv`, `rtk` |
-| **Full** | `bash install.sh --full` | Android Dev + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb` + 47 static CLIs: **Ultra-Light (~0.7–4 MB)** (`hexyl`, `rip`, `dotenv-linter`, `grex`, `pastel`, `fend`, `tspin`, `qrtool`, `gping`, `taplo`, `shellcheck`, `oha`, `shfmt`, `viddy`, `glow`), **File/Data** (`mlr`, `ouch`, `gron`, `fx`, `choose`), **Network/API** (`xh`, `websocat`, `grpcurl`, `doggo`, `miniserve`, `croc`), **Git/Repo** (`gh`, `lazygit`, `gitleaks`, `git-cliff`, `kondo`), **Disk/System** (`dust`, `duf`, `gdu`, `btm`, `procs`), **Watch/Workflow** (`fzf`, `zoxide`, `watchexec`, `tldr`, `direnv`, `gum`), **Security/Crypto** (`age`/`age-keygen`, `sops`, `jwt`, `step`, `mkcert`) |
+| **Full** | `bash install.sh --full` | Android Dev + `dasel`, `ruplacer`, `f2`, `lychee`, `duckdb` + 61 static CLIs: **Ultra-Light (~0.7–4 MB)** (`hexyl`, `rip`, `dotenv-linter`, `grex`, `pastel`, `fend`, `tspin`, `qrtool`, `gping`, `taplo`, `shellcheck`, `oha`, `shfmt`, `viddy`, `glow`, `csview`, `hck`, `dysk`, `erd`, `sad`, `jaq`, `git-absorb`, `jnv`, `xcp`), **CI / Quality / API** (`biome`, `oxlint`, `dprint`, `rumdl`, `lefthook`, `hurl`, `actionlint`, `zizmor`, `osv-scanner`, `typos`, `scc`, `resvg`, `oxipng`), **File/Data** (`mlr`, `ouch`, `gron`, `fx`, `choose`), **Network/API** (`xh`, `websocat`, `grpcurl`, `doggo`, `miniserve`, `croc`), **Git/Repo** (`gh`, `lazygit`, `gitleaks`, `git-cliff`, `kondo`), **Disk/System** (`dust`, `duf`, `gdu`, `btm`, `procs`), **Watch/Workflow** (`fzf`, `zoxide`, `watchexec`, `tldr`, `direnv`, `gum`), **Security/Crypto** (`age`/`age-keygen`, `sops`, `jwt`, `step`, `mkcert`) |
 | **Selective** | `bash install.sh --only hexyl,rip,grex,pastel,fend,tspin,qrtool,taplo,shfmt,viddy` | 13 custom commands + specified binaries only |
 
 - Uses single-request all-in-one prebuilt bundles from `bundles-latest` GitHub Release (prefers multithreaded `zstd -T0` `.tar.zst` when available, accelerates `.tar.gz` with `pigz`, fetches `SHA256SUMS.txt` in parallel, streams download + SHA256 verification + atomic batched staging commit in a single pass, and performs early idempotent skip before host probes). Add `--fast` (`--no-verify`) to stream-extract directly into `BIN_DIR`, `--cache` (or `CACHE_DIR`) to reuse SHA256-verified local bundle/manifest caches across re-runs, and `--jobs <N>` (or `JOBS=<N>`, auto 6–12) to control concurrency on fallback / `--only` / `aarch64` downloads (with async in-memory `urls.tsv` lookup, lazy `gh` auth, single-fetch primary+fallback asset matching, and prefix-local `apt-get` fast-path on Android).

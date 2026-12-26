@@ -560,3 +560,175 @@ export function buildSafeStepCommands(
 
   return steps;
 }
+
+export type AiStudioProfile = 'both' | 'web' | 'android';
+
+export const AI_STUDIO_COMMON_TOOLS = [
+  'uv', 'rtk', 'rg', 'fd', 'tokei', 'eza', 'sd', 'yq', 'jq', 'xq',
+  'just', 'difft', 'ast-grep', 'ruff', 'bat', 'delta', 'hyperfine',
+  'gh', 'gitleaks', 'osv-scanner', 'actionlint', 'zizmor', 'typos',
+  'scc', 'dotenv-linter', 'taplo', 'shfmt', 'shellcheck', 'watchexec',
+  'fzf', 'zoxide', 'ouch', 'age', 'sops', 'jwt', 'mkcert', 'step', 'tspin',
+  'dysk', 'csview', 'erd', 'sad', 'hck', 'jaq',
+  'git-absorb', 'xcp', 'jnv', 'rumdl', 'lefthook',
+] as const;
+
+export const AI_STUDIO_WEB_TOOLS = [
+  'biome', 'oxlint', 'dprint', 'tsc', 'tsx', 'eslint', 'xh', 'hurl', 'websocat',
+  'grpcurl', 'doggo', 'resvg', 'oxipng', 'pastel', 'htmlq', 'mdq', 'lychee',
+  'duckdb', 'mlr', 'fx', 'gron', 'oha', 'qrtool', 'glow',
+] as const;
+
+export const AI_STUDIO_ANDROID_TOOLS = [
+  'adb', 'aapt2', 'apksigner', 'bundletool', 'jadx', 'ktlint', 'sqlite3', 'hexyl',
+] as const;
+
+export const AI_STUDIO_HOST_PREINSTALLED = {
+  web: ['node', 'npm', 'bun', 'yarn', 'tsx', 'firebase', 'playwright-cli', 'ffmpeg', 'python3', 'git'],
+  android: ['java', 'javac', 'gradle', 'adb', 'sdkmanager', 'python3', 'git'],
+} as const;
+
+export const AI_STUDIO_OPTIONAL_EXTRAS: {
+  cmd: string;
+  area: 'web' | 'android' | 'common';
+  note: string;
+}[] = [
+  { cmd: 'zstd / aria2c / mise', area: 'common', note: 'バンドル展開・並列DL・ランタイム管理の高速化用（install.sh 未収録）' },
+  { cmd: 'knip', area: 'web', note: '未使用ファイル・export・依存関係の検出（プロジェクト devDependencies / npx 推奨）' },
+  { cmd: 'vacuum / buf', area: 'web', note: 'OpenAPI Lint・Protobuf/gRPC 検証（必要時のみ別導入）' },
+  { cmd: 'svgo / cwebp / avifenc / naga', area: 'web', note: 'SVG/WebP/AVIF 最適化・WebGPU/WGSL シェーダー検証' },
+  { cmd: 'hadolint / trivy', area: 'common', note: 'Dockerfile Lint・コンテナ/SBOM 監査（バイナリ大きめのため任意）' },
+  { cmd: 'detekt / ktfmt / maestro', area: 'android', note: 'Android 16+ (API 36+) Kotlin 静的解析・整形・E2E 検証' },
+];
+
+export interface AiStudioCommandOptions {
+  profile: AiStudioProfile;
+  ref?: string;
+  withSkill?: boolean;
+  noRc?: boolean;
+  noNpm?: boolean;
+  jobs?: JobsPreset;
+  useLocalScript?: boolean;
+}
+
+export function getAiStudioDesiredTools(
+  profile: AiStudioProfile,
+  opts: { noNpm?: boolean } = {},
+): string[] {
+  const list: string[] = [...AI_STUDIO_COMMON_TOOLS];
+  if (profile === 'web' || profile === 'both') {
+    list.push(...AI_STUDIO_WEB_TOOLS);
+  }
+  if (profile === 'android' || profile === 'both') {
+    list.push(...AI_STUDIO_ANDROID_TOOLS);
+  }
+  return opts.noNpm
+    ? list.filter((cmd) => cmd !== 'tsc' && cmd !== 'tsx' && cmd !== 'eslint')
+    : list;
+}
+
+export function buildAiStudioCheckCommand(
+  profile: AiStudioProfile,
+  opts: { noNpm?: boolean } = {},
+): string {
+  const desired = getAiStudioDesiredTools(profile, opts).join(' ');
+  return `export PATH="$HOME/.local/bin:$PATH"; R=generic; command -v node >/dev/null 2>&1 && R=web; command -v java >/dev/null 2>&1 && (command -v adb >/dev/null 2>&1 || command -v gradle >/dev/null 2>&1) && R=android; M=""; OK=0; for c in ${desired}; do command -v "$c" >/dev/null 2>&1 && OK=$((OK+1)) || M="$M,$c"; done; M="\${M#,}"; echo "CONTAINER=$R PROFILE=${profile} OK=$OK MISSING=$M"`;
+}
+
+export function buildAiStudioDiffCommand(opts: AiStudioCommandOptions): string {
+  const cleanRef = sanitizeGitRef(opts.ref ?? '');
+  const urlRef = cleanRef || 'main';
+  const desired = getAiStudioDesiredTools(opts.profile, { noNpm: opts.noNpm }).join(' ');
+
+  const extraFlags: string[] = ['--no-gh-login'];
+  if (opts.withSkill) extraFlags.push('--with-skill');
+  if (opts.noRc) extraFlags.push('--no-rc');
+  if (opts.noNpm) extraFlags.push('--no-npm');
+  if (opts.jobs && opts.jobs !== 'auto') extraFlags.push(`--jobs ${opts.jobs}`);
+  if (cleanRef) extraFlags.push(`--ref ${cleanRef}`);
+  const flagStr = extraFlags.join(' ');
+
+  const installerExpr = opts.useLocalScript
+    ? `bash ./install.sh --only "$M" ${flagStr}`
+    : `curl -fsSL ${REPO_RAW_BASE}/${urlRef}/install.sh | bash -s -- --only "$M" ${flagStr}`;
+
+  const pathSuffix = opts.noRc ? '' : ' && export PATH="$HOME/.local/bin:$PATH"';
+
+  return `export PATH="$HOME/.local/bin:$PATH"; M=""; for c in ${desired}; do command -v "$c" >/dev/null 2>&1 || M="$M,$c"; done; M="\${M#,}"; [ -z "$M" ] && echo "All desired tools already installed." || { echo "Installing missing: $M"; ${installerExpr}${pathSuffix}; }`;
+}
+
+export function buildAiStudioScriptCommand(opts: AiStudioCommandOptions): string {
+  const cleanRef = sanitizeGitRef(opts.ref ?? '');
+  const args: string[] = [`--profile ${opts.profile}`];
+  if (opts.withSkill) args.push('--with-skill');
+  if (opts.noRc) args.push('--no-rc');
+  if (opts.noNpm) args.push('--no-npm');
+  if (opts.jobs && opts.jobs !== 'auto') args.push(`--jobs ${opts.jobs}`);
+  if (cleanRef) args.push(`--ref ${cleanRef}`);
+  return `bash scripts/ai-studio-setup.sh ${args.join(' ')}`;
+}
+
+export function buildAiStudioAllInOneCommand(
+  opts: AiStudioCommandOptions & { includeGhAuth?: boolean },
+): string {
+  const cleanRef = sanitizeGitRef(opts.ref ?? '');
+  const urlRef = cleanRef || 'main';
+  const ghSuffix = opts.includeGhAuth ? ` && ${GH_LOGIN_CMD}` : '';
+
+  if (opts.useLocalScript) {
+    const scriptCmd = buildAiStudioScriptCommand(opts);
+    return `${scriptCmd} && export PATH="$HOME/.local/bin:$PATH" && (bash ./install.sh --check | head -n 30)${ghSuffix}`;
+  }
+
+  const desired = getAiStudioDesiredTools(opts.profile, { noNpm: opts.noNpm }).join(' ');
+  const extraFlags: string[] = ['--no-gh-login'];
+  if (opts.withSkill) extraFlags.push('--with-skill');
+  if (opts.noRc) extraFlags.push('--no-rc');
+  if (opts.noNpm) extraFlags.push('--no-npm');
+  if (opts.jobs && opts.jobs !== 'auto') extraFlags.push(`--jobs ${opts.jobs}`);
+  if (cleanRef) extraFlags.push(`--ref ${cleanRef}`);
+  const flagStr = extraFlags.join(' ');
+  const remoteScript = `${REPO_RAW_BASE}/${urlRef}/install.sh`;
+  const pathExpr = opts.noRc ? '' : ' && export PATH="$HOME/.local/bin:$PATH"';
+
+  return `export PATH="$HOME/.local/bin:$PATH"; R=generic; command -v node >/dev/null 2>&1 && R=web; command -v java >/dev/null 2>&1 && (command -v adb >/dev/null 2>&1 || command -v gradle >/dev/null 2>&1) && R=android; M=""; OK=0; for c in ${desired}; do command -v "$c" >/dev/null 2>&1 && OK=$((OK+1)) || M="$M,$c"; done; M="\${M#,}"; echo "CONTAINER=$R PROFILE=${opts.profile} OK=$OK MISSING=$M"; if [ -z "$M" ]; then echo "All desired tools already installed."; else curl -fsSL ${remoteScript} | bash -s -- --only "$M" ${flagStr}${pathExpr} && (curl -fsSL ${remoteScript} | bash -s -- --check | head -n 30); fi${ghSuffix}`;
+}
+
+export function buildAiStudioSteps(opts: AiStudioCommandOptions): InstallStep[] {
+  const checkCmd = buildAiStudioCheckCommand(opts.profile, { noNpm: opts.noNpm });
+  const diffCmd = buildAiStudioDiffCommand(opts);
+  const scriptCmd = buildAiStudioScriptCommand(opts);
+  const cleanRef = sanitizeGitRef(opts.ref ?? '');
+  const urlRef = cleanRef || 'main';
+  const scriptCheckCmd = `bash scripts/ai-studio-setup.sh --profile ${opts.profile}${opts.noNpm ? ' --no-npm' : ''} --check`;
+
+  return [
+    {
+      id: 'preflight',
+      label: 'Step 1 · コンテナ判定＆差分チェック（読み取り専用）',
+      note: 'Web / Android どちらの AI Studio コンテナでも変更を加えず、導入済み数と不足ツール一覧（MISSING=...）を確認します。',
+      command: opts.useLocalScript ? scriptCheckCmd : checkCmd,
+    },
+    {
+      id: 'install',
+      label: 'Step 2 · 不足ツールのみ差分インストール（推奨・1行）',
+      note: 'node / bun / firebase / playwright-cli / tsx / ffmpeg や Android 側の既存ツールをすべて自動スキップし、不足分だけ --only で導入します。',
+      command: opts.useLocalScript ? scriptCmd : diffCmd,
+    },
+    {
+      id: 'path',
+      label: 'Step 3 · PATH 反映＆確認（任意）',
+      note: '別シェルやエージェント実行時に ~/.local/bin を認識させます（--no-rc 指定時は都度実行）。',
+      command: `export PATH="$HOME/.local/bin:$PATH" && (${opts.useLocalScript ? 'bash ./install.sh' : `curl -fsSL ${REPO_RAW_BASE}/${urlRef}/install.sh | bash -s --`} --check | head -n 30)`,
+      optional: true,
+    },
+    {
+      id: 'gh-auth',
+      label: 'Step 4 · GitHub 認証（プライベートリポジトリ操作時のみ・別実行）',
+      note: '導入コマンドとは分離して実行すると、厳しい実行ポリシー環境でも安全に通ります。',
+      command: GH_LOGIN_CMD,
+      optional: true,
+    },
+  ];
+}
+
