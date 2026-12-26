@@ -100,6 +100,10 @@ record_sha256() {
 
 if [ -n "$SUMS_FILE" ]; then
   record_sha256 "$OUTPUT" "$SUMS_FILE"
-  [ -n "$OUTPUT_ZST" ] && record_sha256 "$OUTPUT_ZST" "$SUMS_FILE"
-  [ -n "$ALIAS_OUT" ]  && record_sha256 "$ALIAS_OUT" "$SUMS_FILE"
+  if [ -n "$OUTPUT_ZST" ]; then
+    record_sha256 "$OUTPUT_ZST" "$SUMS_FILE"
+  fi
+  if [ -n "$ALIAS_OUT" ]; then
+    record_sha256 "$ALIAS_OUT" "$SUMS_FILE"
+  fi
 fi

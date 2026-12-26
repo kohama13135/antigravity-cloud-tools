@@ -1658,7 +1658,7 @@ fi
     assert.equal(res.exitCode, 0, res.stderr);
     const npmCalls = fs.readFileSync(npmLog, 'utf8').trim().split('\n').filter(Boolean);
     assert.equal(npmCalls.length, 1, `Expected 1 batched npm call, got ${npmCalls.length}`);
-    assert.equal(npmCalls[0], `install -g --prefix ${path.join(tmpHome, '.local')} --no-audit --no-fund --prefer-offline typescript tsx eslint`);
+    assert.equal(npmCalls[0], `install -g --prefix ${path.join(tmpHome, '.local')} --no-audit --no-fund --prefer-offline --loglevel=error --progress=false typescript tsx eslint`);
 
     const checkRes = await runInstall(['--check'], {
       HOME: tmpHome,
