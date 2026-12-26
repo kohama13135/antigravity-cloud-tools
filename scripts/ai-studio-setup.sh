@@ -66,7 +66,7 @@ Modes:
 Options:
   --with-skill       Also install agent SKILL.md
   --no-rc            Skip shell rc PATH edits
-  --no-npm           Skip npm-backed CLIs (tsc, tsx, eslint)
+  --no-npm           Skip npm-backed CLIs (tsc, tsx, eslint, taze, serwist)
   --jobs <N>         Pass concurrency limit to install.sh
   --ref <branch|tag> Pin install.sh ref when fetching remotely
 EOF
@@ -101,15 +101,15 @@ fi
 export PATH="${HOME}/.local/bin:${PATH}"
 
 COMMON_TOOLS=(
-  uv rtk rg fd tokei eza sd yq jq xq just difft ast-grep ruff
-  bat delta hyperfine gh gitleaks osv-scanner actionlint zizmor
-  typos scc dotenv-linter taplo shfmt shellcheck watchexec fzf
-  zoxide ouch age sops jwt mkcert step tspin
+  uv rtk rg fd tokei eza sd yq jq xq difft ast-grep ruff
+  bat delta hyperfine gh gitleaks trivy osv-scanner actionlint zizmor
+  typos scc dotenv-linter tombi ryl shfmt shellcheck watchexec fzf
+  zoxide ouch age sops jwt mkcert step tspin dua
   dysk csview erd sad hck jaq
-  git-absorb xcp jnv rumdl lefthook
+  git-absorb xcp jnv rumdl hk
 )
 WEB_TOOLS=(
-  biome oxlint dprint tsc tsx eslint xh hurl websocat grpcurl doggo resvg oxipng
+  biome dprint tsc tsx eslint taze serwist xh hurl websocat grpcurl doggo resvg oxipng
   pastel htmlq mdq lychee duckdb mlr fx gron oha qrtool glow
 )
 ANDROID_TOOLS=(
@@ -149,7 +149,7 @@ MISSING_TOOLS=()
 for cmd in "${DESIRED[@]}"; do
   if [ "$NO_NPM" -eq 1 ]; then
     case "$cmd" in
-      tsc|tsx|eslint) continue ;;
+      tsc|tsx|eslint|taze|serwist) continue ;;
     esac
   fi
   if command -v "$cmd" >/dev/null 2>&1; then

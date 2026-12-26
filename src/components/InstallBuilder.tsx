@@ -80,7 +80,7 @@ const MODE_INFO: {
     label: 'Full Toolbox',
     flag: '--full',
     size: '105 CLIs（Core + Android + 追加 72 種）',
-    useCase: '超軽量常備24種・oxlint/dprint/rumdl/lefthook/hurl・API/DNS・Git保守・監視・暗号まで全部入り',
+    useCase: '超軽量常備25種・biome/rumdl/hk/trivy/tombi/ryl/taze/serwist・API/DNS・Git保守・監視・暗号まで全部入り',
   },
   {
     id: 'android-dev',
@@ -139,7 +139,7 @@ export function InstallBuilder({
   const [builderTab, setBuilderTab] = useState<Platform | 'ai-studio'>(initialPlatform);
   const [mode, setMode] = useState<InstallMode>(initialMode);
   const [selectedTools, setSelectedTools] = useState<string[]>([
-    'fzf', 'zoxide', 'watchexec', 'tldr', 'ouch', 'xh', 'dust', 'lazygit', 'age',
+    'fzf', 'zoxide', 'watchexec', 'tldr', 'ouch', 'xh', 'dua', 'lazygit', 'age',
   ]);
   const [categoryFilter, setCategoryFilter] = useState<'all' | ToolCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -691,7 +691,7 @@ export function InstallBuilder({
             )}
             {platform === 'android' && (
               <p className="text-xs text-slate-500 leading-relaxed">
-                Android ARM64 (Termux / antigravity-android) では公式リポジトリ収録ツール（<code className="font-mono text-slate-700">miller</code>・<code className="font-mono text-slate-700">ouch</code>・<code className="font-mono text-slate-700">xh</code>・<code className="font-mono text-slate-700">lazygit</code>・<code className="font-mono text-slate-700">gitleaks</code>・<code className="font-mono text-slate-700">dust</code>・<code className="font-mono text-slate-700">bottom</code>・<code className="font-mono text-slate-700">fzf</code>・<code className="font-mono text-slate-700">zoxide</code>・<code className="font-mono text-slate-700">watchexec</code>・<code className="font-mono text-slate-700">tealdeer</code>・<code className="font-mono text-slate-700">age</code>・<code className="font-mono text-slate-700">sops</code>・<code className="font-mono text-slate-700">android-tools</code> 等）を1バッチの <code className="font-mono text-slate-700">pkg</code> で導入しつつ、非収録の静的バイナリ（<code className="font-mono text-slate-700">fx</code>・<code className="font-mono text-slate-700">websocat</code>・<code className="font-mono text-slate-700">step</code>・<code className="font-mono text-slate-700">mkcert</code>・<code className="font-mono text-slate-700">xq</code> 等）を同時並列取得して <code className="font-mono text-slate-700">$PREFIX/bin</code> に自動リンクします。
+                Android ARM64 (Termux / antigravity-android) では公式リポジトリ収録ツール（<code className="font-mono text-slate-700">miller</code>・<code className="font-mono text-slate-700">ouch</code>・<code className="font-mono text-slate-700">xh</code>・<code className="font-mono text-slate-700">lazygit</code>・<code className="font-mono text-slate-700">gitleaks</code>・<code className="font-mono text-slate-700">bottom</code>・<code className="font-mono text-slate-700">fzf</code>・<code className="font-mono text-slate-700">zoxide</code>・<code className="font-mono text-slate-700">watchexec</code>・<code className="font-mono text-slate-700">tealdeer</code>・<code className="font-mono text-slate-700">age</code>・<code className="font-mono text-slate-700">sops</code>・<code className="font-mono text-slate-700">android-tools</code> 等）を1バッチの <code className="font-mono text-slate-700">pkg</code> で導入しつつ、非収録の静的バイナリ（<code className="font-mono text-slate-700">fx</code>・<code className="font-mono text-slate-700">websocat</code>・<code className="font-mono text-slate-700">step</code>・<code className="font-mono text-slate-700">mkcert</code>・<code className="font-mono text-slate-700">xq</code> 等）を同時並列取得して <code className="font-mono text-slate-700">$PREFIX/bin</code> に自動リンクします。
               </p>
             )}
           </div>

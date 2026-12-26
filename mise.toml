@@ -32,11 +32,10 @@ lockfile = true
 "aqua:mikefarah/yq" = "latest"
 "aqua:jqlang/jq" = "latest"
 "github:sibprogrammer/xq" = "latest"
-"aqua:casey/just" = "latest"
 "github:yshavit/mdq" = "latest"
 "github:mgdm/htmlq" = "latest"
 "aqua:Wilfred/difftastic" = "latest" # bin: difft
-"aqua:ast-grep/ast-grep" = "latest" # bin: ast-grep,sg
+"aqua:ast-grep/ast-grep" = "latest" # bin: ast-grep
 "aqua:astral-sh/ruff" = "latest"
 
 # --- Android Dev (cross-platform CLI subset) ---
@@ -72,7 +71,7 @@ lockfile = true
 "github:tbillington/kondo" = "latest"
 
 # --- Full: Disk, System & Process ---
-"aqua:bootandy/dust" = "latest"
+"aqua:Byron/dua-cli" = "latest" # bin: dua
 "aqua:muesli/duf" = "latest"
 "aqua:dundee/gdu" = "latest"
 "aqua:ClementTsang/bottom" = "latest" # bin: btm
@@ -83,7 +82,6 @@ lockfile = true
 "aqua:ajeetdsouza/zoxide" = "latest"
 "aqua:watchexec/watchexec" = "latest"
 "aqua:tealdeer-rs/tealdeer" = "latest" # bin: tldr
-"aqua:direnv/direnv" = "latest"
 "aqua:charmbracelet/gum" = "latest"
 
 # --- Full: Security, Crypto & Certs ---
@@ -97,7 +95,8 @@ lockfile = true
 "aqua:sharkdp/hexyl" = "latest"
 "aqua:sharkdp/pastel" = "latest"
 "github:pemistahl/grex" = "latest"
-"aqua:tamasfe/taplo" = "latest"
+"aqua:tombi-toml/tombi" = "latest" # bin: tombi
+"github:owenlamont/ryl" = "latest" # bin: ryl
 "github:dotenv-linter/dotenv-linter" = "latest"
 "aqua:mvdan/sh" = "latest" # bin: shfmt
 "aqua:koalaman/shellcheck" = "latest"
@@ -121,13 +120,13 @@ lockfile = true
 
 # --- Full: CI, Lint & Assets ---
 "aqua:biomejs/biome" = "latest"
-"github:oxc-project/oxc" = "latest" # bin: oxlint
 "github:dprint/dprint" = "latest"
 "github:rvben/rumdl" = "latest"
-"github:evilmartians/lefthook" = "latest"
+"aqua:jdx/hk" = "latest" # bin: hk
 "github:Orange-OpenSource/hurl" = "latest"
 "aqua:rhysd/actionlint" = "latest"
 "github:zizmorcore/zizmor" = "latest"
+"aqua:aquasecurity/trivy" = "latest" # bin: trivy
 "aqua:google/osv-scanner" = "latest"
 "github:crate-ci/typos" = "latest"
 "aqua:boyter/scc" = "latest"
@@ -138,3 +137,5 @@ lockfile = true
 "npm:typescript" = "latest" # bin: tsc
 "npm:tsx" = "latest"
 "npm:eslint" = "latest"
+"npm:taze" = "latest"
+"npm:@serwist/cli" = "latest" # bin: serwist

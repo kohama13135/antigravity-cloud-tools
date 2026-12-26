@@ -140,13 +140,23 @@ export const TOOL_CATALOG: CatalogTool[] = [
     isNew: true,
   },
   {
-    cmd: 'taplo',
+    cmd: 'tombi',
     tier: 'full',
     category: 'ultra-light',
-    sizeHint: '~2.5 MB',
-    purpose: 'libs.versions.toml / Cargo.toml / pyproject.toml の超高速フォーマット＆検証',
-    linuxSource: 'tamasfe/taplo .gz',
-    androidSource: 'tamasfe/taplo ARM64',
+    sizeHint: '~3.5 MB',
+    purpose: 'TOML formatter/linter/LSP（スキーマ自動ソート対応、taplo 置換）',
+    linuxSource: 'tombi-toml/tombi musl',
+    androidSource: 'tombi-toml/tombi ARM64 musl',
+    isNew: true,
+  },
+  {
+    cmd: 'ryl',
+    tier: 'full',
+    category: 'ultra-light',
+    sizeHint: '~2.0 MB',
+    purpose: 'YAML linter/formatter/--fix（yamllint 互換の上位置換）',
+    linuxSource: 'owenlamont/ryl musl',
+    androidSource: 'owenlamont/ryl ARM64 musl',
     isNew: true,
   },
   {
@@ -467,19 +477,9 @@ export const TOOL_CATALOG: CatalogTool[] = [
     cmd: 'biome',
     tier: 'full',
     category: 'git-repo',
-    purpose: 'JS/TS/JSON/CSSを爆速で静的解析・整形する統合リンター＆フォーマッター',
+    purpose: 'JS/TS/JSON/CSS/SCSS/HTML/MD/YAML(整形) を単一バイナリで解析・整形（oxlint/stylelint/markuplint 統合先）',
     linuxSource: 'biomejs/biome musl',
     androidSource: 'Termux pkg (biome2)',
-    isNew: true,
-  },
-  {
-    cmd: 'oxlint',
-    tier: 'full',
-    category: 'git-repo',
-    sizeHint: '~6.4 MB',
-    purpose: 'ESLintの50〜100倍速いRust製JS/TS/Reactリンター（日常Lintの高速置換候補）',
-    linuxSource: 'oxc-project/oxc musl',
-    androidSource: 'oxc-project/oxc ARM64 musl',
     isNew: true,
   },
   {
@@ -503,13 +503,13 @@ export const TOOL_CATALOG: CatalogTool[] = [
     isNew: true,
   },
   {
-    cmd: 'lefthook',
+    cmd: 'hk',
     tier: 'full',
     category: 'git-repo',
-    sizeHint: '~5.6 MB',
-    purpose: '並列実行のGo製Git hooksランナー（husky + lint-staged の軽量置換）',
-    linuxSource: 'evilmartians/lefthook .gz',
-    androidSource: 'evilmartians/lefthook ARM64 .gz',
+    sizeHint: '~6 MB',
+    purpose: 'mise 連携・並列ファイルロック安全な Git hooks ランナー（prek + lefthook 統合先）',
+    linuxSource: 'jdx/hk musl',
+    androidSource: 'jdx/hk ARM64 musl',
     isNew: true,
   },
   {
@@ -540,6 +540,24 @@ export const TOOL_CATALOG: CatalogTool[] = [
     isNew: true,
   },
   {
+    cmd: 'taze',
+    tier: 'full',
+    category: 'git-repo',
+    purpose: '安全既定・モノレポ対応の依存更新チェック（npm-check-updates/ncu 置換）',
+    linuxSource: 'npm -g taze',
+    androidSource: 'npm -g taze',
+    isNew: true,
+  },
+  {
+    cmd: 'serwist',
+    tier: 'full',
+    category: 'git-repo',
+    purpose: 'TS-first / ESM-native の PWA Service Worker CLI（workbox-cli 置換）',
+    linuxSource: 'npm -g @serwist/cli',
+    androidSource: 'npm -g @serwist/cli',
+    isNew: true,
+  },
+  {
     cmd: 'actionlint',
     tier: 'full',
     category: 'git-repo',
@@ -555,6 +573,15 @@ export const TOOL_CATALOG: CatalogTool[] = [
     purpose: 'GitHub Actionsの権限過剰・インジェクション等を検知するセキュリティ監査ツール',
     linuxSource: 'zizmorcore/zizmor gnu',
     androidSource: 'Linuxのみ (glibc)',
+    isNew: true,
+  },
+  {
+    cmd: 'trivy',
+    tier: 'full',
+    category: 'security-crypto',
+    purpose: 'SCA・SBOM・Dockerfile/IaC・コンテナ脆弱性の統合スキャナ（syft + hadolint + pip-audit 統合先）',
+    linuxSource: 'aquasecurity/trivy Linux-64bit',
+    androidSource: 'aquasecurity/trivy ARM64',
     isNew: true,
   },
   {
@@ -631,12 +658,12 @@ export const TOOL_CATALOG: CatalogTool[] = [
 
   // D. Disk, System & Process Monitoring (5 new)
   {
-    cmd: 'dust',
+    cmd: 'dua',
     tier: 'full',
     category: 'disk-system',
-    purpose: 'du代替。容量を圧迫しているディレクトリをツリー＆バーで即可視化',
-    linuxSource: 'bootandy/dust musl',
-    androidSource: 'Termux pkg (dust)',
+    purpose: 'サマリー表示＋dua i 対話TUI（安全削除ステージング、dust + ncdu 統合先）',
+    linuxSource: 'Byron/dua-cli musl',
+    androidSource: 'Byron/dua-cli ARM64 musl',
     isNew: true,
   },
   {
@@ -711,15 +738,6 @@ export const TOOL_CATALOG: CatalogTool[] = [
     purpose: 'manを読まずにコマンドの実用例だけを即座に引ける高速チートシート（tealdeer）',
     linuxSource: 'tealdeer-rs/tealdeer musl',
     androidSource: 'Termux pkg (tealdeer)',
-    isNew: true,
-  },
-  {
-    cmd: 'direnv',
-    tier: 'full',
-    category: 'watch-workflow',
-    purpose: 'ディレクトリ移動に合わせて.envrcの環境変数・ツールパスを自動切替',
-    linuxSource: 'direnv/direnv Go',
-    androidSource: 'Termux pkg (direnv)',
     isNew: true,
   },
   {
@@ -951,14 +969,6 @@ export const TOOL_CATALOG: CatalogTool[] = [
     androidSource: 'sibprogrammer/xq ARM64',
   },
   {
-    cmd: 'just',
-    tier: 'core',
-    category: 'core-search',
-    purpose: 'プロジェクト固有のビルド・テスト・運用コマンドをまとめるタスクランナー',
-    linuxSource: 'casey/just musl',
-    androidSource: 'Termux pkg (just)',
-  },
-  {
     cmd: 'sd',
     tier: 'core',
     category: 'core-search',
@@ -978,7 +988,7 @@ export const TOOL_CATALOG: CatalogTool[] = [
     cmd: 'ast-grep',
     tier: 'core',
     category: 'core-search',
-    purpose: 'ASTパターンでソースコードを検索・安全にリファクタリング（sg互換）',
+    purpose: 'ASTパターンでソースコードを検索・安全にリファクタリング',
     linuxSource: 'ast-grep/ast-grep',
     androidSource: 'Termux pkg (ast-grep)',
   },
@@ -1037,16 +1047,16 @@ export const TOOL_CATALOG: CatalogTool[] = [
 
 export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   {
-    label: '超軽量・とりあえず常備 (24種)',
+    label: '超軽量・とりあえず常備 (25種)',
     tools: [
       'hexyl', 'rip', 'dotenv-linter', 'grex', 'pastel', 'fend', 'tspin',
-      'qrtool', 'gping', 'taplo', 'shellcheck', 'oha', 'shfmt', 'viddy', 'glow',
+      'qrtool', 'gping', 'tombi', 'ryl', 'shellcheck', 'oha', 'shfmt', 'viddy', 'glow',
       'csview', 'hck', 'dysk', 'erd', 'sad', 'jaq', 'git-absorb', 'jnv', 'xcp',
     ],
   },
   {
     label: '日常時短スターター',
-    tools: ['fzf', 'zoxide', 'watchexec', 'tldr', 'direnv', 'ouch', 'xh'],
+    tools: ['fzf', 'zoxide', 'watchexec', 'tldr', 'ouch', 'xh'],
   },
   {
     label: 'ネットワーク & API調査',
@@ -1062,11 +1072,11 @@ export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   },
   {
     label: 'CI・品質ゲート (Web/PWA)',
-    tools: ['biome', 'oxlint', 'dprint', 'rumdl', 'lefthook', 'hurl', 'tsc', 'tsx', 'eslint', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'taplo'],
+    tools: ['biome', 'dprint', 'rumdl', 'hk', 'hurl', 'tsc', 'tsx', 'eslint', 'taze', 'serwist', 'actionlint', 'zizmor', 'trivy', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'tombi', 'ryl'],
   },
   {
     label: 'ディスク & システム監視',
-    tools: ['dust', 'duf', 'gdu', 'btm', 'procs'],
+    tools: ['dua', 'duf', 'gdu', 'btm', 'procs'],
   },
   {
     label: 'セキュリティ & 証明書',
@@ -1082,6 +1092,6 @@ export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   },
   {
     label: 'Kotlin & ビルド効率化',
-    tools: ['ktlint', 'ast-grep', 'just', 'hyperfine', 'bat', 'delta'],
+    tools: ['ktlint', 'ast-grep', 'hyperfine', 'bat', 'delta'],
   },
 ];

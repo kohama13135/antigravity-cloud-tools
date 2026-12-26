@@ -81,7 +81,7 @@ function buildShellArgs(
     const safeTools = opts.selectedTools
       .map((t) => t.trim())
       .filter((t) => /^[A-Za-z0-9._+-]+$/.test(t));
-    const tools = safeTools.length ? safeTools.join(',') : 'fzf,ouch,xh,dust';
+    const tools = safeTools.length ? safeTools.join(',') : 'fzf,ouch,xh,dua';
     args.push(`--only ${tools}`);
   } else {
     args.push(`--${opts.mode}`);
@@ -565,16 +565,16 @@ export type AiStudioProfile = 'both' | 'web' | 'android';
 
 export const AI_STUDIO_COMMON_TOOLS = [
   'uv', 'rtk', 'rg', 'fd', 'tokei', 'eza', 'sd', 'yq', 'jq', 'xq',
-  'just', 'difft', 'ast-grep', 'ruff', 'bat', 'delta', 'hyperfine',
-  'gh', 'gitleaks', 'osv-scanner', 'actionlint', 'zizmor', 'typos',
-  'scc', 'dotenv-linter', 'taplo', 'shfmt', 'shellcheck', 'watchexec',
-  'fzf', 'zoxide', 'ouch', 'age', 'sops', 'jwt', 'mkcert', 'step', 'tspin',
+  'difft', 'ast-grep', 'ruff', 'bat', 'delta', 'hyperfine',
+  'gh', 'gitleaks', 'trivy', 'osv-scanner', 'actionlint', 'zizmor', 'typos',
+  'scc', 'dotenv-linter', 'tombi', 'ryl', 'shfmt', 'shellcheck', 'watchexec',
+  'fzf', 'zoxide', 'ouch', 'age', 'sops', 'jwt', 'mkcert', 'step', 'tspin', 'dua',
   'dysk', 'csview', 'erd', 'sad', 'hck', 'jaq',
-  'git-absorb', 'xcp', 'jnv', 'rumdl', 'lefthook',
+  'git-absorb', 'xcp', 'jnv', 'rumdl', 'hk',
 ] as const;
 
 export const AI_STUDIO_WEB_TOOLS = [
-  'biome', 'oxlint', 'dprint', 'tsc', 'tsx', 'eslint', 'xh', 'hurl', 'websocat',
+  'biome', 'dprint', 'tsc', 'tsx', 'eslint', 'taze', 'serwist', 'xh', 'hurl', 'websocat',
   'grpcurl', 'doggo', 'resvg', 'oxipng', 'pastel', 'htmlq', 'mdq', 'lychee',
   'duckdb', 'mlr', 'fx', 'gron', 'oha', 'qrtool', 'glow',
 ] as const;
@@ -597,7 +597,6 @@ export const AI_STUDIO_OPTIONAL_EXTRAS: {
   { cmd: 'knip', area: 'web', note: '未使用ファイル・export・依存関係の検出（プロジェクト devDependencies / npx 推奨）' },
   { cmd: 'vacuum / buf', area: 'web', note: 'OpenAPI Lint・Protobuf/gRPC 検証（必要時のみ別導入）' },
   { cmd: 'svgo / cwebp / avifenc / naga', area: 'web', note: 'SVG/WebP/AVIF 最適化・WebGPU/WGSL シェーダー検証' },
-  { cmd: 'hadolint / trivy', area: 'common', note: 'Dockerfile Lint・コンテナ/SBOM 監査（バイナリ大きめのため任意）' },
   { cmd: 'detekt / ktfmt / maestro', area: 'android', note: 'Android 16+ (API 36+) Kotlin 静的解析・整形・E2E 検証' },
 ];
 
@@ -623,7 +622,7 @@ export function getAiStudioDesiredTools(
     list.push(...AI_STUDIO_ANDROID_TOOLS);
   }
   return opts.noNpm
-    ? list.filter((cmd) => cmd !== 'tsc' && cmd !== 'tsx' && cmd !== 'eslint')
+    ? list.filter((cmd) => cmd !== 'tsc' && cmd !== 'tsx' && cmd !== 'eslint' && cmd !== 'taze' && cmd !== 'serwist')
     : list;
 }
 

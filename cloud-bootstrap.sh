@@ -60,7 +60,7 @@ finalize_bin_dir() {
   fi
   rm -rf "$bin_dir/.bundle-meta"
   chmod +x "$bin_dir"/* 2>/dev/null || true
-  [[ -x "$bin_dir/ast-grep" ]] && ln -sf "ast-grep" "$bin_dir/sg"
+  # NOTE: sg alias removed (ast-grep warns that sg is deprecated)
   printf '%s\n' "$mode" > "$bin_dir/.installed-mode"
   if [[ "$bin_dir" != "/usr/local/bin" && -d /usr/local/bin && -w /usr/local/bin ]]; then
     local f name target

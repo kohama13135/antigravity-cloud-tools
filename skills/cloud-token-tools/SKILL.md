@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools
 | Source code symbol outline + line ranges | `code-outline` | `code-outline src/app.py` |
 | Directory tree (gitignore-aware) | `eza` | `eza --tree -L 2 --git-ignore` |
 | File and text search | `fd`, `rg` | `fd -e py`, `rg -n "pattern" src/` |
-| AST structural search / rewrite | `ast-grep` (`sg`) | `ast-grep -p 'foo($A)' -l py` |
+| AST structural search / rewrite | `ast-grep` | `ast-grep -p 'foo($A)' -l py` |
 | Simple literal/regex replace | `sd` | `sd 'old' 'new' file.txt` |
 | Move file + rewrite `.md` links | `mv-ref` | `mv-ref old.md docs/new.md --git` |
 | Markdown headings / sections | `md-toc`, `mdq` | `md-toc README.md`, `mdq '# Usage' README.md` |

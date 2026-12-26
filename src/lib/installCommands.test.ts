@@ -62,6 +62,8 @@ test('AI Studio desired tool lists are unique and exist in install.sh TIER_TOOL_
   assert.equal(webNoNpm.includes('tsc'), false);
   assert.equal(webNoNpm.includes('tsx'), false);
   assert.equal(webNoNpm.includes('eslint'), false);
+  assert.equal(webNoNpm.includes('taze'), false);
+  assert.equal(webNoNpm.includes('serwist'), false);
   assert.equal(webNoNpm.includes('biome'), true);
   assert.ok(AI_STUDIO_COMMON_TOOLS.length >= 30);
 });
