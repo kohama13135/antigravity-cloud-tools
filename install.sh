@@ -388,7 +388,6 @@ termux_pkg_for() {
     duckdb)    echo "duckdb" ;;
     mlr)       echo "miller" ;;
     ouch)      echo "ouch" ;;
-    gron)      echo "gron" ;;
     xh)        echo "xh" ;;
     grpcurl)   echo "grpcurl" ;;
     doggo)     echo "doggo" ;;
@@ -912,7 +911,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     echo "INSTALLED_MODE=$(tr -d '[:space:]' < "${BIN_DIR}/.installed-mode")"
   fi
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq tokei eza mdq htmlq difft ast-grep ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch gron fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks git-cliff kondo dua duf gdu btm procs fzf zoxide watchexec tldr gum age age-keygen sops jwt step mkcert hexyl pastel grex tombi ryl dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip dysk csview erd sad hck jaq git-absorb xcp jnv biome dprint rumdl hk hurl actionlint zizmor trivy osv-scanner typos scc resvg oxipng git-lfs dos2unix lsof tsc tsx eslint taze serwist; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq tokei eza mdq htmlq difft ast-grep ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks betterleaks git-cliff kondo dua duf gdu btm procs fzf zoxide watchexec tldr gum age age-keygen sops jwt step mkcert hexyl pastel grex tombi dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip dysk csview erd sad hck jaq git-absorb xcp jnv biome dprint rumdl hk hurl actionlint zizmor opengrep trivy typos scc resvg oxipng git-lfs dos2unix lsof tsc tsx eslint taze serwist; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
@@ -961,7 +960,7 @@ TIER_TOOL_SPECS=(
   "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
   "core:sd" "core:yq" "core:jq" "core:xq" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
   "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:fastboot" "android-dev:aapt2" "android-dev:apksigner" "android-dev:sqlite3" "android-dev:ktlint" "android-dev:bundletool" "android-dev:apktool" "android-dev:jadx" "android-dev:uber-apk-signer"
-  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dua" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:tombi" "full:ryl" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip" "full:dysk" "full:csview" "full:erd" "full:sad" "full:hck" "full:jaq" "full:git-absorb" "full:xcp" "full:jnv" "full:biome" "full:dprint" "full:rumdl" "full:hk" "full:hurl" "full:actionlint" "full:zizmor" "full:trivy" "full:osv-scanner" "full:typos" "full:scc" "full:resvg" "full:oxipng" "full:git-lfs" "full:dos2unix" "full:lsof" "full:tsc" "full:tsx" "full:eslint" "full:taze" "full:serwist"
+  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:betterleaks" "full:git-cliff" "full:kondo" "full:dua" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:tombi" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip" "full:dysk" "full:csview" "full:erd" "full:sad" "full:hck" "full:jaq" "full:git-absorb" "full:xcp" "full:jnv" "full:biome" "full:dprint" "full:rumdl" "full:hk" "full:hurl" "full:actionlint" "full:zizmor" "full:opengrep" "full:trivy" "full:typos" "full:scc" "full:resvg" "full:oxipng" "full:git-lfs" "full:dos2unix" "full:lsof" "full:tsc" "full:tsx" "full:eslint" "full:taze" "full:serwist"
 )
 
 collect_missing_tools() {
@@ -2698,7 +2697,7 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ] && [ "$IS_ANDROID" -eq 1 ] && [ "$HAS_PKG" -eq 
     "core:sd" "core:yq" "core:jq" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
     "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:aapt2" "android-dev:apksigner" "android-dev:apktool" "android-dev:sqlite3"
     "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb"
-    "full:mlr" "full:ouch" "full:gron" "full:xh" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc"
+    "full:mlr" "full:ouch" "full:xh" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc"
     "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff"
     "full:duf" "full:gdu" "full:btm" "full:procs"
     "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:gum"
@@ -3054,7 +3053,6 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       # File & Data processing
       spawn_if "$phase" full    mlr       "johnkerl/miller"       'miller-.*-linux-arm64\.tar\.gz$'                  "mlr"
       spawn_if "$phase" full    ouch      "ouch-org/ouch"         'ouch-aarch64-unknown-linux-musl\.tar\.gz$'        "ouch"
-      spawn_if "$phase" full    gron      "tomnomnom/gron"        'gron-linux-arm64-.*\.tgz$'                        "gron"
       spawn_if "$phase" full    fx        "antonmedv/fx"          '^fx_linux_arm64$'                                 "fx"
       if [ "$IS_ANDROID" -eq 0 ]; then
         spawn_if "$phase" full  choose    "theryangeary/choose"   '^choose-aarch64-unknown-linux-gnu$'               "choose"
@@ -3111,7 +3109,6 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       spawn_if "$phase" full    pastel        "sharkdp/pastel"              'pastel-.*-aarch64-unknown-linux-musl\.tar\.gz$'        "pastel" "$([ "$IS_ANDROID" -eq 0 ] && echo 'pastel-.*-aarch64-unknown-linux-gnu\.tar\.gz$' || true)"
       spawn_if "$phase" full    grex          "pemistahl/grex"              'grex-.*-aarch64-unknown-linux-musl\.tar\.gz$'          "grex"
       spawn_if "$phase" full    tombi         "tombi-toml/tombi"            'tombi-cli-.*-aarch64-unknown-linux-musl\.tar\.gz$'     "tombi"
-      spawn_if "$phase" full    ryl           "owenlamont/ryl"              'ryl-aarch64-unknown-linux-musl\.tar\.gz$'              "ryl"
       spawn_if "$phase" full    dotenv-linter "dotenv-linter/dotenv-linter" 'dotenv-linter-alpine-aarch64\.tar\.gz$'                "dotenv-linter" "$([ "$IS_ANDROID" -eq 0 ] && echo 'dotenv-linter-linux-aarch64\.tar\.gz$' || true)"
       spawn_if "$phase" full    shfmt         "mvdan/sh"                    '^shfmt_v.*_linux_arm64$'                               "shfmt"
       spawn_if "$phase" full    shellcheck    "koalaman/shellcheck"         'shellcheck-v.*\.linux\.aarch64\.tar\.xz$'              "shellcheck"
@@ -3158,8 +3155,9 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       else
         skip_unsupported "$phase" full zizmor "no static/musl aarch64 release; run on Linux or install via cargo/uv"
       fi
+      spawn_if "$phase" full    opengrep      "opengrep/opengrep"           '^opengrep_linux_aarch64$'                              "opengrep"
+      spawn_if "$phase" full    betterleaks   "betterleaks/betterleaks"     'betterleaks_.*_linux_arm64\.tar\.gz$'                  "betterleaks"
       spawn_if "$phase" full    trivy         "aquasecurity/trivy"          'trivy_.*_Linux-ARM64\.tar\.gz$'                        "trivy"
-      spawn_if "$phase" full    osv-scanner   "google/osv-scanner"          '^osv-scanner_linux_arm64$'                             "osv-scanner"
       spawn_if "$phase" full    typos         "crate-ci/typos"              'typos-.*-aarch64-unknown-linux-musl\.tar\.gz$'         "typos"
       spawn_if "$phase" full    scc           "boyter/scc"                  'scc_Linux_arm64\.tar\.gz$'                             "scc"
       if [ "$IS_ANDROID" -eq 0 ]; then
@@ -3217,7 +3215,6 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       # File & Data processing
       spawn_if "$phase" full    mlr       "johnkerl/miller"       'miller-.*-linux-amd64\.tar\.gz$'                  "mlr"
       spawn_if "$phase" full    ouch      "ouch-org/ouch"         'ouch-x86_64-unknown-linux-musl\.tar\.gz$'         "ouch"
-      spawn_if "$phase" full    gron      "tomnomnom/gron"        'gron-linux-amd64-.*\.tgz$'                        "gron"
       spawn_if "$phase" full    fx        "antonmedv/fx"          '^fx_linux_amd64$'                                 "fx"
       spawn_if "$phase" full    choose    "theryangeary/choose"   '^choose-x86_64-unknown-linux-musl$'               "choose" '^choose-x86_64-unknown-linux-gnu$'
 
@@ -3262,7 +3259,6 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       spawn_if "$phase" full    pastel        "sharkdp/pastel"              'pastel-.*-x86_64-unknown-linux-musl\.tar\.gz$'         "pastel"
       spawn_if "$phase" full    grex          "pemistahl/grex"              'grex-.*-x86_64-unknown-linux-musl\.tar\.gz$'           "grex"
       spawn_if "$phase" full    tombi         "tombi-toml/tombi"            'tombi-cli-.*-x86_64-unknown-linux-musl\.tar\.gz$'      "tombi"
-      spawn_if "$phase" full    ryl           "owenlamont/ryl"              'ryl-x86_64-unknown-linux-musl\.tar\.gz$'               "ryl"
       spawn_if "$phase" full    dotenv-linter "dotenv-linter/dotenv-linter" 'dotenv-linter-alpine-x86_64\.tar\.gz$'                 "dotenv-linter" 'dotenv-linter-linux-x86_64\.tar\.gz$'
       spawn_if "$phase" full    shfmt         "mvdan/sh"                    '^shfmt_v.*_linux_amd64$'                               "shfmt"
       spawn_if "$phase" full    shellcheck    "koalaman/shellcheck"         'shellcheck-v.*\.linux\.x86_64\.tar\.xz$'               "shellcheck"
@@ -3292,8 +3288,9 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       spawn_if "$phase" full    hurl          "Orange-OpenSource/hurl"      'hurl-.*-x86_64-unknown-linux-gnu\.tar\.gz$'            "hurl"
       spawn_if "$phase" full    actionlint    "rhysd/actionlint"            'actionlint_.*_linux_amd64\.tar\.gz$'                   "actionlint"
       spawn_if "$phase" full    zizmor        "zizmorcore/zizmor"           'zizmor-x86_64-unknown-linux-gnu\.tar\.gz$'             "zizmor"
+      spawn_if "$phase" full    opengrep      "opengrep/opengrep"           '^opengrep_linux_x86$'                                  "opengrep"
+      spawn_if "$phase" full    betterleaks   "betterleaks/betterleaks"     'betterleaks_.*_linux_x64\.tar\.gz$'                    "betterleaks"
       spawn_if "$phase" full    trivy         "aquasecurity/trivy"          'trivy_.*_Linux-64bit\.tar\.gz$'                        "trivy"
-      spawn_if "$phase" full    osv-scanner   "google/osv-scanner"          '^osv-scanner_linux_amd64$'                             "osv-scanner"
       spawn_if "$phase" full    typos         "crate-ci/typos"              'typos-.*-x86_64-unknown-linux-musl\.tar\.gz$'          "typos"
       spawn_if "$phase" full    scc           "boyter/scc"                  'scc_Linux_x86_64\.tar\.gz$'                            "scc"
       spawn_if "$phase" full    resvg         "linebender/resvg"            '^resvg-linux-x86_64\.tar\.gz$'                         "resvg"

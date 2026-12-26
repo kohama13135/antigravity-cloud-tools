@@ -102,15 +102,15 @@ export PATH="${HOME}/.local/bin:${PATH}"
 
 COMMON_TOOLS=(
   uv rtk rg fd tokei eza sd yq jq xq difft ast-grep ruff
-  bat delta hyperfine gh gitleaks trivy osv-scanner actionlint zizmor
-  typos scc dotenv-linter tombi ryl shfmt shellcheck watchexec fzf
+  bat delta hyperfine gh gitleaks betterleaks opengrep trivy actionlint zizmor
+  typos scc dotenv-linter tombi shfmt shellcheck watchexec fzf
   zoxide ouch age sops jwt mkcert step tspin dua
   dysk csview erd sad hck jaq
   git-absorb xcp jnv rumdl hk
 )
 WEB_TOOLS=(
   biome dprint tsc tsx eslint taze serwist xh hurl websocat grpcurl doggo resvg oxipng
-  pastel htmlq mdq lychee duckdb mlr fx gron oha qrtool glow
+  pastel htmlq mdq lychee duckdb mlr fx oha qrtool glow
 )
 ANDROID_TOOLS=(
   adb aapt2 apksigner bundletool jadx ktlint sqlite3 hexyl

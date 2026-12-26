@@ -566,8 +566,8 @@ export type AiStudioProfile = 'both' | 'web' | 'android';
 export const AI_STUDIO_COMMON_TOOLS = [
   'uv', 'rtk', 'rg', 'fd', 'tokei', 'eza', 'sd', 'yq', 'jq', 'xq',
   'difft', 'ast-grep', 'ruff', 'bat', 'delta', 'hyperfine',
-  'gh', 'gitleaks', 'trivy', 'osv-scanner', 'actionlint', 'zizmor', 'typos',
-  'scc', 'dotenv-linter', 'tombi', 'ryl', 'shfmt', 'shellcheck', 'watchexec',
+  'gh', 'gitleaks', 'betterleaks', 'opengrep', 'trivy', 'actionlint', 'zizmor', 'typos',
+  'scc', 'dotenv-linter', 'tombi', 'shfmt', 'shellcheck', 'watchexec',
   'fzf', 'zoxide', 'ouch', 'age', 'sops', 'jwt', 'mkcert', 'step', 'tspin', 'dua',
   'dysk', 'csview', 'erd', 'sad', 'hck', 'jaq',
   'git-absorb', 'xcp', 'jnv', 'rumdl', 'hk',
@@ -576,7 +576,7 @@ export const AI_STUDIO_COMMON_TOOLS = [
 export const AI_STUDIO_WEB_TOOLS = [
   'biome', 'dprint', 'tsc', 'tsx', 'eslint', 'taze', 'serwist', 'xh', 'hurl', 'websocat',
   'grpcurl', 'doggo', 'resvg', 'oxipng', 'pastel', 'htmlq', 'mdq', 'lychee',
-  'duckdb', 'mlr', 'fx', 'gron', 'oha', 'qrtool', 'glow',
+  'duckdb', 'mlr', 'fx', 'oha', 'qrtool', 'glow',
 ] as const;
 
 export const AI_STUDIO_ANDROID_TOOLS = [

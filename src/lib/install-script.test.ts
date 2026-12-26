@@ -1335,13 +1335,12 @@ fi
   }
 });
 
-test('x86_64 ultra-lightweight CLIs: tombi, ryl, zip (fend, sad), tar.gz (hexyl, pastel, grex, tspin, qrtool, rip, dysk, csview, erd, hck), standalone (shfmt, oha, jaq)', async () => {
+test('x86_64 ultra-lightweight CLIs: tombi, zip (fend, sad), tar.gz (hexyl, pastel, grex, tspin, qrtool, rip, dysk, csview, erd, hck), standalone (shfmt, oha, jaq)', async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-ultralight-x86-'));
   const binDir = path.join(tmpHome, '.local', 'bin');
   const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
 
   const tombiTar = makeTarGz({ 'tombi-cli/tombi': { content: makeFakeExecutable('tombi', '1.12.6'), mode: 0o755 } });
-  const rylTar = makeTarGz({ ryl: { content: makeFakeExecutable('ryl', '0.31.0'), mode: 0o755 } });
   const hexylTar = makeTarGz({ 'hexyl-0.16/hexyl': { content: makeFakeExecutable('hexyl', '0.16.0'), mode: 0o755 } });
   const pastelTar = makeTarGz({ 'pastel-0.10/pastel': { content: makeFakeExecutable('pastel', '0.10.0'), mode: 0o755 } });
   const grexTar = makeTarGz({ grex: { content: makeFakeExecutable('grex', '1.4.5'), mode: 0o755 } });
@@ -1369,7 +1368,6 @@ test('x86_64 ultra-lightweight CLIs: tombi, ryl, zip (fend, sad), tar.gz (hexyl,
       res.end(
         [
           `linux-x86_64\ttombi\t${srv.baseUrl}/assets/tombi.tar.gz`,
-          `linux-x86_64\tryl\t${srv.baseUrl}/assets/ryl.tar.gz`,
           `linux-x86_64\thexyl\t${srv.baseUrl}/assets/hexyl.tar.gz`,
           `linux-x86_64\tpastel\t${srv.baseUrl}/assets/pastel.tar.gz`,
           `linux-x86_64\tgrex\t${srv.baseUrl}/assets/grex.tar.gz`,
@@ -1389,7 +1387,6 @@ test('x86_64 ultra-lightweight CLIs: tombi, ryl, zip (fend, sad), tar.gz (hexyl,
       );
     },
     '/assets/tombi.tar.gz': (_req, res) => { res.writeHead(200); res.end(tombiTar); },
-    '/assets/ryl.tar.gz': (_req, res) => { res.writeHead(200); res.end(rylTar); },
     '/assets/hexyl.tar.gz': (_req, res) => { res.writeHead(200); res.end(hexylTar); },
     '/assets/pastel.tar.gz': (_req, res) => { res.writeHead(200); res.end(pastelTar); },
     '/assets/grex.tar.gz': (_req, res) => { res.writeHead(200); res.end(grexTar); },
@@ -1409,7 +1406,7 @@ test('x86_64 ultra-lightweight CLIs: tombi, ryl, zip (fend, sad), tar.gz (hexyl,
 
   try {
     const res = await runInstall(
-      ['--only', 'tombi,ryl,hexyl,pastel,grex,tspin,qrtool,rip,dysk,csview,erd,hck,sad,jaq,fend,shfmt,oha'],
+      ['--only', 'tombi,hexyl,pastel,grex,tspin,qrtool,rip,dysk,csview,erd,hck,sad,jaq,fend,shfmt,oha'],
       {
         HOME: tmpHome,
         BIN_DIR: binDir,
@@ -1421,7 +1418,6 @@ test('x86_64 ultra-lightweight CLIs: tombi, ryl, zip (fend, sad), tar.gz (hexyl,
     assert.equal(res.exitCode, 0, res.stderr);
 
     assert.equal(execFileSync(path.join(binDir, 'tombi'), ['--version'], { encoding: 'utf8' }).trim(), 'tombi 1.12.6');
-    assert.equal(execFileSync(path.join(binDir, 'ryl'), ['--version'], { encoding: 'utf8' }).trim(), 'ryl 0.31.0');
     assert.equal(execFileSync(path.join(binDir, 'hexyl'), ['--version'], { encoding: 'utf8' }).trim(), 'hexyl 0.16.0');
     assert.equal(execFileSync(path.join(binDir, 'dysk'), ['--version'], { encoding: 'utf8' }).trim(), 'dysk 3.8.2');
     assert.equal(execFileSync(path.join(binDir, 'csview'), ['--version'], { encoding: 'utf8' }).trim(), 'csview 1.3.4');
@@ -1458,7 +1454,7 @@ test('x86_64 ultra-lightweight CLIs: tombi, ryl, zip (fend, sad), tar.gz (hexyl,
   }
 });
 
-test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos, scc, resvg, oxipng', async () => {
+test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, opengrep, betterleaks, trivy, typos, scc, resvg, oxipng', async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-ci-x86-'));
   const binDir = path.join(tmpHome, '.local', 'bin');
   const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
@@ -1473,6 +1469,7 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
   const rumdlTar = makeTarGz({ rumdl: { content: makeFakeExecutable('rumdl', '0.0.120'), mode: 0o755 } });
   const hkTar = makeTarGz({ hk: { content: makeFakeExecutable('hk', '2.18.0'), mode: 0o755 } });
   const trivyTar = makeTarGz({ trivy: { content: makeFakeExecutable('trivy', '0.77.0'), mode: 0o755 } });
+  const betterleaksTar = makeTarGz({ betterleaks: { content: makeFakeExecutable('betterleaks', '2.0.3'), mode: 0o755 } });
   const duaTar = makeTarGz({ 'dua-3.2.0/dua': { content: makeFakeExecutable('dua', '3.2.0'), mode: 0o755 } });
   const hurlTar = makeTarGz({ 'hurl-8.1.0/bin/hurl': { content: makeFakeExecutable('hurl', '8.1.0'), mode: 0o755 } });
   const gitAbsorbTar = makeTarGz({ 'git-absorb-0.9.0/git-absorb': { content: makeFakeExecutable('git-absorb', '0.9.0'), mode: 0o755 } });
@@ -1504,6 +1501,8 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
           `linux-x86_64\tdprint\t${srv.baseUrl}/assets/dprint.zip`,
           `linux-x86_64\trumdl\t${srv.baseUrl}/assets/rumdl.tar.gz`,
           `linux-x86_64\thk\t${srv.baseUrl}/assets/hk.tar.gz`,
+          `linux-x86_64\topengrep\t${srv.baseUrl}/assets/opengrep_linux_x86`,
+          `linux-x86_64\tbetterleaks\t${srv.baseUrl}/assets/betterleaks.tar.gz`,
           `linux-x86_64\ttrivy\t${srv.baseUrl}/assets/trivy.tar.gz`,
           `linux-x86_64\tdua\t${srv.baseUrl}/assets/dua.tar.gz`,
           `linux-x86_64\thurl\t${srv.baseUrl}/assets/hurl.tar.gz`,
@@ -1524,6 +1523,8 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
     '/assets/dprint.zip': (_req, res) => { res.writeHead(200); res.end(dprintZip); },
     '/assets/rumdl.tar.gz': (_req, res) => { res.writeHead(200); res.end(rumdlTar); },
     '/assets/hk.tar.gz': (_req, res) => { res.writeHead(200); res.end(hkTar); },
+    '/assets/opengrep_linux_x86': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('opengrep', '2.2.0')); },
+    '/assets/betterleaks.tar.gz': (_req, res) => { res.writeHead(200); res.end(betterleaksTar); },
     '/assets/trivy.tar.gz': (_req, res) => { res.writeHead(200); res.end(trivyTar); },
     '/assets/dua.tar.gz': (_req, res) => { res.writeHead(200); res.end(duaTar); },
     '/assets/hurl.tar.gz': (_req, res) => { res.writeHead(200); res.end(hurlTar); },
@@ -1532,7 +1533,6 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
     '/assets/jnv.tar.xz': (_req, res) => { res.writeHead(200); res.end(jnvArchive); },
     '/assets/actionlint.tar.gz': (_req, res) => { res.writeHead(200); res.end(actionlintTar); },
     '/assets/zizmor.tar.gz': (_req, res) => { res.writeHead(200); res.end(zizmorTar); },
-    '/assets/osv-scanner_linux_amd64': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('osv-scanner', '2.8.1')); },
     '/assets/typos.tar.gz': (_req, res) => { res.writeHead(200); res.end(typosTar); },
     '/assets/scc.tar.gz': (_req, res) => { res.writeHead(200); res.end(sccTar); },
     '/assets/resvg.tar.gz': (_req, res) => { res.writeHead(200); res.end(resvgTar); },
@@ -1541,7 +1541,7 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
 
   try {
     const res = await runInstall(
-      ['--only', 'biome,dprint,rumdl,hk,trivy,dua,hurl,git-absorb,xcp,jnv,actionlint,zizmor,osv-scanner,typos,scc,resvg,oxipng'],
+      ['--only', 'biome,dprint,rumdl,hk,opengrep,betterleaks,trivy,dua,hurl,git-absorb,xcp,jnv,actionlint,zizmor,typos,scc,resvg,oxipng'],
       {
         HOME: tmpHome,
         BIN_DIR: binDir,
@@ -1556,6 +1556,8 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
       ['dprint', '0.50.0'],
       ['rumdl', '0.0.120'],
       ['hk', '2.18.0'],
+      ['opengrep', '2.2.0'],
+      ['betterleaks', '2.0.3'],
       ['trivy', '0.77.0'],
       ['dua', '3.2.0'],
       ['hurl', '8.1.0'],
@@ -1564,7 +1566,6 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
       ['jnv', '0.7.1'],
       ['actionlint', '1.7.12'],
       ['zizmor', '1.33.1'],
-      ['osv-scanner', '2.8.1'],
       ['typos', '1.53.0'],
       ['scc', '4.1.0'],
       ['resvg', '0.51.0'],
@@ -1582,7 +1583,7 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
       LIB_DIR: libDir,
     });
     assert.equal(checkRes.exitCode, 0);
-    for (const cmd of ['biome', 'dprint', 'rumdl', 'hk', 'trivy', 'dua', 'hurl', 'git-absorb', 'xcp', 'jnv', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng']) {
+    for (const cmd of ['biome', 'dprint', 'rumdl', 'hk', 'opengrep', 'betterleaks', 'trivy', 'dua', 'hurl', 'git-absorb', 'xcp', 'jnv', 'actionlint', 'zizmor', 'typos', 'scc', 'resvg', 'oxipng']) {
       assert.match(checkRes.stdout, new RegExp(`OK\\t${cmd}\\s+`));
     }
   } finally {

@@ -487,8 +487,6 @@ cmd_health() {
       if find "$workdir" -maxdepth 3 -name '*.py' -print -quit 2>/dev/null | grep -q .; then
         echo "## skylos (dead code / SAST)"
         uvx skylos "$workdir" 2>/dev/null | head -n 40 || true
-        echo "## complexipy (cognitive complexity)"
-        uvx complexipy "$workdir" 2>/dev/null | head -n 30 || true
       fi
       if [[ -f "$workdir/pyproject.toml" ]]; then
         echo "## deptry (Python deps)"

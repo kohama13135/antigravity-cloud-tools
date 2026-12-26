@@ -75,4 +75,4 @@ curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools
 
 - Never dump >150-line files or verbose test logs into context; inspect structure first with `code-outline`, `md-toc`, `peek-data`, `fold-log`, `git-brief`, `rg -n`, or `tokei`.
 - Custom helpers support `--max-lines` (default 200) to prevent accidental output explosions.
-- For infrequent analyzers (`vulture`, `deptry`, `lizard`, `knip`, `repomix`, `markitdown`), run on-demand via `uvx <tool>` or `npx <tool>` instead of pre-installing.
+- For infrequent analyzers (`vulture`, `deptry`, `lizard`, `knip`, `markitdown`), run on-demand via `uvx <tool>` or `npx <tool>` instead of pre-installing.

@@ -80,7 +80,7 @@ const MODE_INFO: {
     label: 'Full Toolbox',
     flag: '--full',
     size: '105 CLIs（Core + Android + 追加 72 種）',
-    useCase: '超軽量常備25種・biome/rumdl/hk/trivy/tombi/ryl/taze/serwist・API/DNS・Git保守・監視・暗号まで全部入り',
+    useCase: '超軽量常備24種・biome/rumdl/hk/opengrep/betterleaks/trivy/tombi/taze/serwist・API/DNS・Git保守・監視・暗号まで全部入り',
   },
   {
     id: 'android-dev',

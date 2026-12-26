@@ -150,16 +150,6 @@ export const TOOL_CATALOG: CatalogTool[] = [
     isNew: true,
   },
   {
-    cmd: 'ryl',
-    tier: 'full',
-    category: 'ultra-light',
-    sizeHint: '~2.0 MB',
-    purpose: 'YAML linter/formatter/--fix（yamllint 互換の上位置換）',
-    linuxSource: 'owenlamont/ryl musl',
-    androidSource: 'owenlamont/ryl ARM64 musl',
-    isNew: true,
-  },
-  {
     cmd: 'shellcheck',
     tier: 'full',
     category: 'ultra-light',
@@ -320,15 +310,6 @@ export const TOOL_CATALOG: CatalogTool[] = [
     isNew: true,
   },
   {
-    cmd: 'gron',
-    tier: 'full',
-    category: 'file-data',
-    purpose: '深くネストしたJSONをフラットな代入文に展開しrg等で検索・逆変換',
-    linuxSource: 'tomnomnom/gron Go',
-    androidSource: 'Termux pkg (gron)',
-    isNew: true,
-  },
-  {
     cmd: 'fx',
     tier: 'full',
     category: 'file-data',
@@ -477,7 +458,7 @@ export const TOOL_CATALOG: CatalogTool[] = [
     cmd: 'biome',
     tier: 'full',
     category: 'git-repo',
-    purpose: 'JS/TS/JSON/CSS/SCSS/HTML/MD/YAML(整形) を単一バイナリで解析・整形（oxlint/stylelint/markuplint 統合先）',
+    purpose: 'JS/TS/JSON/CSS/SCSS/HTML/MD/YAML を単一バイナリで解析・整形（noImportCycles 含む。oxlint/stylelint/markuplint/ryl/dependency-cruiser 統合先）',
     linuxSource: 'biomejs/biome musl',
     androidSource: 'Termux pkg (biome2)',
     isNew: true,
@@ -516,7 +497,7 @@ export const TOOL_CATALOG: CatalogTool[] = [
     cmd: 'tsc',
     tier: 'full',
     category: 'git-repo',
-    purpose: 'TypeScript公式コンパイラ（node_modules無しでも単体で型チェック tsc --noEmit）',
+    purpose: 'TypeScript 7 公式コンパイラ＆内蔵 LSP（tsc --noEmit / tsc --lsp --stdio、typescript-language-server 置換）',
     linuxSource: 'npm -g typescript',
     androidSource: 'npm -g typescript',
     isNew: true,
@@ -576,21 +557,30 @@ export const TOOL_CATALOG: CatalogTool[] = [
     isNew: true,
   },
   {
-    cmd: 'trivy',
+    cmd: 'opengrep',
     tier: 'full',
     category: 'security-crypto',
-    purpose: 'SCA・SBOM・Dockerfile/IaC・コンテナ脆弱性の統合スキャナ（syft + hadolint + pip-audit 統合先）',
-    linuxSource: 'aquasecurity/trivy Linux-64bit',
-    androidSource: 'aquasecurity/trivy ARM64',
+    purpose: '多言語 SAST（semgrep ルール互換・テレメトリなし・高速 OSS フォーク）',
+    linuxSource: 'opengrep/opengrep Linux x86',
+    androidSource: 'opengrep/opengrep ARM64',
     isNew: true,
   },
   {
-    cmd: 'osv-scanner',
+    cmd: 'betterleaks',
     tier: 'full',
     category: 'security-crypto',
-    purpose: 'package-lock.json等の依存ロックファイルから既知CVE脆弱性を一括検査',
-    linuxSource: 'google/osv-scanner Go',
-    androidSource: 'google/osv-scanner ARM64',
+    purpose: 'シークレット・APIキー漏洩スキャナ（trufflehog 統合先、trivy 併用）',
+    linuxSource: 'betterleaks/betterleaks x64',
+    androidSource: 'betterleaks/betterleaks ARM64',
+    isNew: true,
+  },
+  {
+    cmd: 'trivy',
+    tier: 'full',
+    category: 'security-crypto',
+    purpose: 'SCA・SBOM・Dockerfile/IaC・コンテナ脆弱性の統合スキャナ（syft + hadolint + pip-audit + osv-scanner 統合先）',
+    linuxSource: 'aquasecurity/trivy Linux-64bit',
+    androidSource: 'aquasecurity/trivy ARM64',
     isNew: true,
   },
   {
@@ -1047,10 +1037,10 @@ export const TOOL_CATALOG: CatalogTool[] = [
 
 export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   {
-    label: '超軽量・とりあえず常備 (25種)',
+    label: '超軽量・とりあえず常備 (24種)',
     tools: [
       'hexyl', 'rip', 'dotenv-linter', 'grex', 'pastel', 'fend', 'tspin',
-      'qrtool', 'gping', 'tombi', 'ryl', 'shellcheck', 'oha', 'shfmt', 'viddy', 'glow',
+      'qrtool', 'gping', 'tombi', 'shellcheck', 'oha', 'shfmt', 'viddy', 'glow',
       'csview', 'hck', 'dysk', 'erd', 'sad', 'jaq', 'git-absorb', 'jnv', 'xcp',
     ],
   },
@@ -1064,7 +1054,7 @@ export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   },
   {
     label: 'ファイル & データ整形',
-    tools: ['mlr', 'ouch', 'gron', 'fx', 'choose', 'duckdb'],
+    tools: ['mlr', 'ouch', 'fx', 'choose', 'duckdb'],
   },
   {
     label: 'Git & リポジトリ保守',
@@ -1072,7 +1062,7 @@ export const SELECTIVE_PRESETS: { label: string; tools: string[] }[] = [
   },
   {
     label: 'CI・品質ゲート (Web/PWA)',
-    tools: ['biome', 'dprint', 'rumdl', 'hk', 'hurl', 'tsc', 'tsx', 'eslint', 'taze', 'serwist', 'actionlint', 'zizmor', 'trivy', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'tombi', 'ryl'],
+    tools: ['biome', 'dprint', 'rumdl', 'hk', 'hurl', 'tsc', 'tsx', 'eslint', 'taze', 'serwist', 'actionlint', 'zizmor', 'opengrep', 'betterleaks', 'trivy', 'typos', 'scc', 'resvg', 'oxipng', 'gitleaks', 'lychee', 'tombi'],
   },
   {
     label: 'ディスク & システム監視',
