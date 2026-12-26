@@ -912,7 +912,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     echo "INSTALLED_MODE=$(tr -d '[:space:]' < "${BIN_DIR}/.installed-mode")"
   fi
   export PATH="${BIN_DIR}:${PATH}"
-  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq tokei eza mdq htmlq difft ast-grep ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch gron fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks git-cliff kondo dua duf gdu btm procs fzf zoxide watchexec tldr gum age age-keygen sops jwt step mkcert hexyl pastel grex tombi ryl dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip biome hk actionlint zizmor trivy osv-scanner typos scc resvg oxipng git-lfs dos2unix lsof tsc tsx eslint taze serwist; do
+  for c in peek-data diff-struct fold-log code-outline docx-peek git-brief md-toc mv-ref openapi-peek pdf-toc pptx-peek sql-peek xlsx-peek uv rtk rg fd sd yq jq xq tokei eza mdq htmlq difft ast-grep ruff hyperfine bat delta adb fastboot aapt2 apksigner sqlite3 ktlint bundletool apktool jadx uber-apk-signer dasel ruplacer f2 lychee duckdb mlr ouch gron fx choose xh websocat grpcurl doggo miniserve croc gh lazygit gitleaks git-cliff kondo dua duf gdu btm procs fzf zoxide watchexec tldr gum age age-keygen sops jwt step mkcert hexyl pastel grex tombi ryl dotenv-linter shfmt shellcheck fend tspin oha viddy gping qrtool glow rip dysk csview erd sad hck jaq git-absorb xcp jnv biome dprint rumdl hk hurl actionlint zizmor trivy osv-scanner typos scc resvg oxipng git-lfs dos2unix lsof tsc tsx eslint taze serwist; do
     if loc="$(command -v "$c" 2>/dev/null)"; then
       printf "OK\t%-14s\t%s\n" "$c" "$loc"
     else
@@ -961,7 +961,7 @@ TIER_TOOL_SPECS=(
   "slim:rtk" "slim:rg" "slim:fd" "slim:tokei" "slim:eza"
   "core:sd" "core:yq" "core:jq" "core:xq" "core:mdq" "core:htmlq" "core:difft" "core:ast-grep" "core:ruff"
   "android-dev:hyperfine" "android-dev:bat" "android-dev:delta" "android-dev:adb" "android-dev:fastboot" "android-dev:aapt2" "android-dev:apksigner" "android-dev:sqlite3" "android-dev:ktlint" "android-dev:bundletool" "android-dev:apktool" "android-dev:jadx" "android-dev:uber-apk-signer"
-  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dua" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:tombi" "full:ryl" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip" "full:biome" "full:hk" "full:actionlint" "full:zizmor" "full:trivy" "full:osv-scanner" "full:typos" "full:scc" "full:resvg" "full:oxipng" "full:git-lfs" "full:dos2unix" "full:lsof" "full:tsc" "full:tsx" "full:eslint" "full:taze" "full:serwist"
+  "full:dasel" "full:ruplacer" "full:f2" "full:lychee" "full:duckdb" "full:mlr" "full:ouch" "full:gron" "full:fx" "full:choose" "full:xh" "full:websocat" "full:grpcurl" "full:doggo" "full:miniserve" "full:croc" "full:gh" "full:lazygit" "full:gitleaks" "full:git-cliff" "full:kondo" "full:dua" "full:duf" "full:gdu" "full:btm" "full:procs" "full:fzf" "full:zoxide" "full:watchexec" "full:tldr" "full:gum" "full:age" "full:age-keygen" "full:sops" "full:jwt" "full:step" "full:mkcert" "full:hexyl" "full:pastel" "full:grex" "full:tombi" "full:ryl" "full:dotenv-linter" "full:shfmt" "full:shellcheck" "full:fend" "full:tspin" "full:oha" "full:viddy" "full:gping" "full:qrtool" "full:glow" "full:rip" "full:dysk" "full:csview" "full:erd" "full:sad" "full:hck" "full:jaq" "full:git-absorb" "full:xcp" "full:jnv" "full:biome" "full:dprint" "full:rumdl" "full:hk" "full:hurl" "full:actionlint" "full:zizmor" "full:trivy" "full:osv-scanner" "full:typos" "full:scc" "full:resvg" "full:oxipng" "full:git-lfs" "full:dos2unix" "full:lsof" "full:tsc" "full:tsx" "full:eslint" "full:taze" "full:serwist"
 )
 
 collect_missing_tools() {
@@ -3123,10 +3123,35 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       spawn_if "$phase" full    qrtool        "sorairolake/qrtool"          'qrtool-.*-aarch64-unknown-linux-musl\.tar\.gz$'        "qrtool" 'qrtool-.*-aarch64-unknown-linux-musl\.tar\.xz$'
       spawn_if "$phase" full    glow          "charmbracelet/glow"          'glow_.*_Linux_arm64\.tar\.gz$'                         "glow"
       spawn_if "$phase" full    rip           "MilesCranmer/rip2"           'rip2?-.*-aarch64-unknown-linux-musl\.tar\.gz$'         "rip"
+      spawn_if "$phase" full    dysk          "Canop/dysk"                  'dysk-.*-aarch64-unknown-linux-musl\.tar\.gz$'          "dysk"
+      spawn_if "$phase" full    csview        "wfxr/csview"                 'csview-.*-aarch64-unknown-linux-musl\.tar\.gz$'        "csview"
+      spawn_if "$phase" full    erd           "solidiquis/erdtree"          'erd-.*-aarch64-unknown-linux-musl\.tar\.gz$'           "erd"
+      spawn_if "$phase" full    sad           "ms-jpq/sad"                  '^aarch64-unknown-linux-musl\.zip$'                     "sad"
+      skip_unsupported "$phase" full hck        "no prebuilt Linux aarch64 release; use cargo install hck"
+      if [ "$IS_ANDROID" -eq 0 ]; then
+        spawn_if "$phase" full  jaq           "01mf02/jaq"                  '^jaq-aarch64-unknown-linux-gnu$'                       "jaq"
+      else
+        skip_unsupported "$phase" full jaq      "no static/musl aarch64 release; install via cargo install jaq"
+      fi
+      skip_unsupported "$phase" full git-absorb "no prebuilt Linux aarch64 release; use cargo install git-absorb"
+      if [ "$IS_ANDROID" -eq 0 ]; then
+        spawn_if "$phase" full  xcp           "tarka/xcp"                   'xcp-.*-aarch64-unknown-linux-gnu\.tar\.gz$'            "xcp"
+        spawn_if "$phase" full  jnv           "ynqa/jnv"                    '^jnv-aarch64-unknown-linux-gnu\.tar\.xz$'              "jnv"
+      else
+        skip_unsupported "$phase" full xcp      "no static/musl aarch64 release; run on Linux or install via cargo"
+        skip_unsupported "$phase" full jnv      "no static/musl aarch64 release; run on Linux or install via cargo"
+      fi
 
       # CI, Lint, Security & Asset Quality Gate CLIs
       spawn_if "$phase" full    biome         "biomejs/biome"               '^biome-linux-arm64-musl$'                              "biome" "$([ "$IS_ANDROID" -eq 0 ] && echo '^biome-linux-arm64$' || true)"
+      spawn_if "$phase" full    dprint        "dprint/dprint"               '^dprint-aarch64-unknown-linux-musl\.zip$'              "dprint" "$([ "$IS_ANDROID" -eq 1 ] && echo '^dprint-aarch64-linux-android\.zip$' || true)"
+      spawn_if "$phase" full    rumdl         "rvben/rumdl"                 'rumdl-.*-aarch64-unknown-linux-musl\.tar\.gz$'         "rumdl"
       spawn_if "$phase" full    hk            "jdx/hk"                      'hk-aarch64-unknown-linux-musl\.tar\.gz$'               "hk"
+      if [ "$IS_ANDROID" -eq 0 ]; then
+        spawn_if "$phase" full  hurl          "Orange-OpenSource/hurl"      'hurl-.*-aarch64-unknown-linux-gnu\.tar\.gz$'           "hurl"
+      else
+        skip_unsupported "$phase" full hurl     "no static/musl aarch64 release; run on Linux or install via cargo"
+      fi
       spawn_if "$phase" full    actionlint    "rhysd/actionlint"            'actionlint_.*_linux_arm64\.tar\.gz$'                   "actionlint"
       if [ "$IS_ANDROID" -eq 0 ]; then
         spawn_if "$phase" full  zizmor        "zizmorcore/zizmor"           'zizmor-aarch64-unknown-linux-gnu\.tar\.gz$'            "zizmor"
@@ -3249,10 +3274,22 @@ if [ "$BUNDLE_INSTALLED" -eq 0 ]; then
       spawn_if "$phase" full    qrtool        "sorairolake/qrtool"          'qrtool-.*-x86_64-unknown-linux-musl\.tar\.gz$'         "qrtool" 'qrtool-.*-x86_64-unknown-linux-musl\.tar\.xz$'
       spawn_if "$phase" full    glow          "charmbracelet/glow"          'glow_.*_Linux_x86_64\.tar\.gz$'                        "glow"
       spawn_if "$phase" full    rip           "MilesCranmer/rip2"           'rip2?-.*-x86_64-unknown-linux-musl\.tar\.gz$'          "rip"
+      spawn_if "$phase" full    dysk          "Canop/dysk"                  'dysk-.*-x86_64-unknown-linux-musl\.tar\.gz$'           "dysk"
+      spawn_if "$phase" full    csview        "wfxr/csview"                 'csview-.*-x86_64-unknown-linux-musl\.tar\.gz$'         "csview"
+      spawn_if "$phase" full    erd           "solidiquis/erdtree"          'erd-.*-x86_64-unknown-linux-musl\.tar\.gz$'            "erd"
+      spawn_if "$phase" full    sad           "ms-jpq/sad"                  '^x86_64-unknown-linux-musl\.zip$'                      "sad"
+      spawn_if "$phase" full    hck           "sstadick/hck"                '^hck-linux-amd64$'                                     "hck"
+      spawn_if "$phase" full    jaq           "01mf02/jaq"                  '^jaq-x86_64-unknown-linux-musl$'                       "jaq"
+      spawn_if "$phase" full    git-absorb    "tummychow/git-absorb"        'git-absorb-.*-x86_64-unknown-linux-musl\.tar\.gz$'     "git-absorb"
+      spawn_if "$phase" full    xcp           "tarka/xcp"                   'xcp-.*-x86_64-unknown-linux-gnu\.tar\.gz$'             "xcp"
+      spawn_if "$phase" full    jnv           "ynqa/jnv"                    '^jnv-x86_64-unknown-linux-musl\.tar\.xz$'              "jnv"
 
       # CI, Lint, Security & Asset Quality Gate CLIs
       spawn_if "$phase" full    biome         "biomejs/biome"               '^biome-linux-x64-musl$'                                "biome" '^biome-linux-x64$'
+      spawn_if "$phase" full    dprint        "dprint/dprint"               '^dprint-x86_64-unknown-linux-musl\.zip$'               "dprint"
+      spawn_if "$phase" full    rumdl         "rvben/rumdl"                 'rumdl-.*-x86_64-unknown-linux-musl\.tar\.gz$'          "rumdl"
       spawn_if "$phase" full    hk            "jdx/hk"                      'hk-x86_64-unknown-linux-musl\.tar\.gz$'                "hk"
+      spawn_if "$phase" full    hurl          "Orange-OpenSource/hurl"      'hurl-.*-x86_64-unknown-linux-gnu\.tar\.gz$'            "hurl"
       spawn_if "$phase" full    actionlint    "rhysd/actionlint"            'actionlint_.*_linux_amd64\.tar\.gz$'                   "actionlint"
       spawn_if "$phase" full    zizmor        "zizmorcore/zizmor"           'zizmor-x86_64-unknown-linux-gnu\.tar\.gz$'             "zizmor"
       spawn_if "$phase" full    trivy         "aquasecurity/trivy"          'trivy_.*_Linux-64bit\.tar\.gz$'                        "trivy"

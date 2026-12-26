@@ -796,16 +796,13 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as zf:
   }
 }
 
-test('x86_64 Android dev tools: xq, jq, just, adb/fastboot platform-tools, ktlint, bundletool, apktool, jadx, uber-apk-signer', async () => {
+test('x86_64 Android dev tools: xq, jq, adb/fastboot platform-tools, ktlint, bundletool, apktool, jadx, uber-apk-signer', async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-anddev-x86-'));
   const binDir = path.join(tmpHome, '.local', 'bin');
   const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
 
   const xqTar = makeTarGz({
     xq: { content: makeFakeExecutable('xq', '1.5.1'), mode: 0o755 },
-  });
-  const justTar = makeTarGz({
-    just: { content: makeFakeExecutable('just', '1.40.0'), mode: 0o755 },
   });
   const platformToolsZip = makeZip({
     'platform-tools/adb': { content: makeFakeExecutable('adb', '35.0.2'), mode: 0o755 },
@@ -837,7 +834,6 @@ test('x86_64 Android dev tools: xq, jq, just, adb/fastboot platform-tools, ktlin
         [
           `linux-x86_64\tjq\t${srv.baseUrl}/assets/jq-linux-amd64`,
           `linux-x86_64\txq\t${srv.baseUrl}/assets/xq.tar.gz`,
-          `linux-x86_64\tjust\t${srv.baseUrl}/assets/just.tar.gz`,
           `linux-x86_64\tadb\t${srv.baseUrl}/assets/platform-tools.zip`,
           `linux-x86_64\tktlint\t${srv.baseUrl}/assets/ktlint`,
           `linux-x86_64\tbundletool\t${srv.baseUrl}/assets/bundletool.jar`,
@@ -854,10 +850,6 @@ test('x86_64 Android dev tools: xq, jq, just, adb/fastboot platform-tools, ktlin
     '/assets/xq.tar.gz': (_req, res) => {
       res.writeHead(200);
       res.end(xqTar);
-    },
-    '/assets/just.tar.gz': (_req, res) => {
-      res.writeHead(200);
-      res.end(justTar);
     },
     '/assets/platform-tools.zip': (_req, res) => {
       res.writeHead(200);
@@ -887,7 +879,7 @@ test('x86_64 Android dev tools: xq, jq, just, adb/fastboot platform-tools, ktlin
 
   try {
     const res = await runInstall(
-      ['--only', 'jq,xq,just,adb,ktlint,bundletool,apktool,jadx,uber-apk-signer'],
+      ['--only', 'jq,xq,adb,ktlint,bundletool,apktool,jadx,uber-apk-signer'],
       {
         HOME: tmpHome,
         BIN_DIR: binDir,
@@ -905,10 +897,6 @@ test('x86_64 Android dev tools: xq, jq, just, adb/fastboot platform-tools, ktlin
     assert.equal(
       execFileSync(path.join(binDir, 'xq'), ['--version'], { encoding: 'utf8' }).trim(),
       'xq 1.5.1',
-    );
-    assert.equal(
-      execFileSync(path.join(binDir, 'just'), ['--version'], { encoding: 'utf8' }).trim(),
-      'just 1.40.0',
     );
     assert.equal(
       execFileSync(path.join(binDir, 'adb'), ['--version'], { encoding: 'utf8' }).trim(),
@@ -982,7 +970,7 @@ if [ "$1" = "show" ]; then
   shift
   for p in "$@"; do
     case "$p" in
-      ripgrep|fd|tokei|eza|uv|sd|yq|jq|just|difftastic|ast-grep|ruff|hyperfine|bat|git-delta|android-tools|aapt2|apksigner|sqlite)
+      ripgrep|fd|tokei|eza|uv|sd|yq|jq|difftastic|ast-grep|ruff|hyperfine|bat|git-delta|android-tools|aapt2|apksigner|sqlite)
         echo "Package: $p"
         ;;
     esac
@@ -1099,7 +1087,7 @@ fi
     assert.match(res.stdout, /antigravity-cloud-tools \(android-dev, android-aarch64\) installed/);
 
     const installedPkgs = fs.readFileSync(pkgInstalledLog, 'utf8').trim().split('\n');
-    for (const expectedPkg of ['android-tools', 'aapt2', 'apksigner', 'sqlite', 'jq', 'just', 'hyperfine', 'bat', 'git-delta']) {
+    for (const expectedPkg of ['android-tools', 'aapt2', 'apksigner', 'sqlite', 'jq', 'hyperfine', 'bat', 'git-delta']) {
       assert.equal(installedPkgs.includes(expectedPkg), true, `expected pkg ${expectedPkg}`);
     }
     // Non-pkg Android dev tools downloaded & symlinked into $PREFIX/bin
@@ -1347,12 +1335,13 @@ fi
   }
 });
 
-test('x86_64 ultra-lightweight CLIs: single-file .gz (taplo), zip (fend, sad), tar.gz (hexyl, pastel, grex, tspin, qrtool, rip, dysk, csview, erd, hck), standalone (shfmt, oha, jaq)', async () => {
+test('x86_64 ultra-lightweight CLIs: tombi, ryl, zip (fend, sad), tar.gz (hexyl, pastel, grex, tspin, qrtool, rip, dysk, csview, erd, hck), standalone (shfmt, oha, jaq)', async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-ultralight-x86-'));
   const binDir = path.join(tmpHome, '.local', 'bin');
   const libDir = path.join(tmpHome, '.local', 'lib', 'ai-kit');
 
-  const taploGz = zlib.gzipSync(Buffer.from(makeFakeExecutable('taplo', '0.9.3'), 'utf8'));
+  const tombiTar = makeTarGz({ 'tombi-cli/tombi': { content: makeFakeExecutable('tombi', '1.12.6'), mode: 0o755 } });
+  const rylTar = makeTarGz({ ryl: { content: makeFakeExecutable('ryl', '0.31.0'), mode: 0o755 } });
   const hexylTar = makeTarGz({ 'hexyl-0.16/hexyl': { content: makeFakeExecutable('hexyl', '0.16.0'), mode: 0o755 } });
   const pastelTar = makeTarGz({ 'pastel-0.10/pastel': { content: makeFakeExecutable('pastel', '0.10.0'), mode: 0o755 } });
   const grexTar = makeTarGz({ grex: { content: makeFakeExecutable('grex', '1.4.5'), mode: 0o755 } });
@@ -1379,7 +1368,8 @@ test('x86_64 ultra-lightweight CLIs: single-file .gz (taplo), zip (fend, sad), t
       res.writeHead(200);
       res.end(
         [
-          `linux-x86_64\ttaplo\t${srv.baseUrl}/assets/taplo-linux-x86_64.gz`,
+          `linux-x86_64\ttombi\t${srv.baseUrl}/assets/tombi.tar.gz`,
+          `linux-x86_64\tryl\t${srv.baseUrl}/assets/ryl.tar.gz`,
           `linux-x86_64\thexyl\t${srv.baseUrl}/assets/hexyl.tar.gz`,
           `linux-x86_64\tpastel\t${srv.baseUrl}/assets/pastel.tar.gz`,
           `linux-x86_64\tgrex\t${srv.baseUrl}/assets/grex.tar.gz`,
@@ -1398,7 +1388,8 @@ test('x86_64 ultra-lightweight CLIs: single-file .gz (taplo), zip (fend, sad), t
         ].join('\n') + '\n',
       );
     },
-    '/assets/taplo-linux-x86_64.gz': (_req, res) => { res.writeHead(200); res.end(taploGz); },
+    '/assets/tombi.tar.gz': (_req, res) => { res.writeHead(200); res.end(tombiTar); },
+    '/assets/ryl.tar.gz': (_req, res) => { res.writeHead(200); res.end(rylTar); },
     '/assets/hexyl.tar.gz': (_req, res) => { res.writeHead(200); res.end(hexylTar); },
     '/assets/pastel.tar.gz': (_req, res) => { res.writeHead(200); res.end(pastelTar); },
     '/assets/grex.tar.gz': (_req, res) => { res.writeHead(200); res.end(grexTar); },
@@ -1418,7 +1409,7 @@ test('x86_64 ultra-lightweight CLIs: single-file .gz (taplo), zip (fend, sad), t
 
   try {
     const res = await runInstall(
-      ['--only', 'taplo,hexyl,pastel,grex,tspin,qrtool,rip,dysk,csview,erd,hck,sad,jaq,fend,shfmt,oha'],
+      ['--only', 'tombi,ryl,hexyl,pastel,grex,tspin,qrtool,rip,dysk,csview,erd,hck,sad,jaq,fend,shfmt,oha'],
       {
         HOME: tmpHome,
         BIN_DIR: binDir,
@@ -1429,7 +1420,8 @@ test('x86_64 ultra-lightweight CLIs: single-file .gz (taplo), zip (fend, sad), t
     );
     assert.equal(res.exitCode, 0, res.stderr);
 
-    assert.equal(execFileSync(path.join(binDir, 'taplo'), ['--version'], { encoding: 'utf8' }).trim(), 'taplo 0.9.3');
+    assert.equal(execFileSync(path.join(binDir, 'tombi'), ['--version'], { encoding: 'utf8' }).trim(), 'tombi 1.12.6');
+    assert.equal(execFileSync(path.join(binDir, 'ryl'), ['--version'], { encoding: 'utf8' }).trim(), 'ryl 0.31.0');
     assert.equal(execFileSync(path.join(binDir, 'hexyl'), ['--version'], { encoding: 'utf8' }).trim(), 'hexyl 0.16.0');
     assert.equal(execFileSync(path.join(binDir, 'dysk'), ['--version'], { encoding: 'utf8' }).trim(), 'dysk 3.8.2');
     assert.equal(execFileSync(path.join(binDir, 'csview'), ['--version'], { encoding: 'utf8' }).trim(), 'csview 1.3.4');
@@ -1477,10 +1469,11 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
   const sccTar = makeTarGz({ scc: { content: makeFakeExecutable('scc', '4.1.0'), mode: 0o755 } });
   const resvgTar = makeTarGz({ resvg: { content: makeFakeExecutable('resvg', '0.51.0'), mode: 0o755 } });
   const oxipngTar = makeTarGz({ oxipng: { content: makeFakeExecutable('oxipng', '10.2.1'), mode: 0o755 } });
-  const oxlintTar = makeTarGz({ 'oxlint-x86_64-unknown-linux-musl/oxlint': { content: makeFakeExecutable('oxlint', '1.10.0'), mode: 0o755 } });
   const dprintZip = makeZip({ dprint: { content: makeFakeExecutable('dprint', '0.50.0'), mode: 0o755 } });
   const rumdlTar = makeTarGz({ rumdl: { content: makeFakeExecutable('rumdl', '0.0.120'), mode: 0o755 } });
-  const lefthookGz = zlib.gzipSync(Buffer.from(makeFakeExecutable('lefthook', '1.11.0'), 'utf8'));
+  const hkTar = makeTarGz({ hk: { content: makeFakeExecutable('hk', '2.18.0'), mode: 0o755 } });
+  const trivyTar = makeTarGz({ trivy: { content: makeFakeExecutable('trivy', '0.77.0'), mode: 0o755 } });
+  const duaTar = makeTarGz({ 'dua-3.2.0/dua': { content: makeFakeExecutable('dua', '3.2.0'), mode: 0o755 } });
   const hurlTar = makeTarGz({ 'hurl-8.1.0/bin/hurl': { content: makeFakeExecutable('hurl', '8.1.0'), mode: 0o755 } });
   const gitAbsorbTar = makeTarGz({ 'git-absorb-0.9.0/git-absorb': { content: makeFakeExecutable('git-absorb', '0.9.0'), mode: 0o755 } });
   const xcpTar = makeTarGz({ 'xcp-0.24.0/xcp': { content: makeFakeExecutable('xcp', '0.24.0'), mode: 0o755 } });
@@ -1508,10 +1501,11 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
       res.end(
         [
           `linux-x86_64\tbiome\t${srv.baseUrl}/assets/biome-linux-x64-musl`,
-          `linux-x86_64\toxlint\t${srv.baseUrl}/assets/oxlint.tar.gz`,
           `linux-x86_64\tdprint\t${srv.baseUrl}/assets/dprint.zip`,
           `linux-x86_64\trumdl\t${srv.baseUrl}/assets/rumdl.tar.gz`,
-          `linux-x86_64\tlefthook\t${srv.baseUrl}/assets/lefthook_1.11.0_Linux_x86_64.gz`,
+          `linux-x86_64\thk\t${srv.baseUrl}/assets/hk.tar.gz`,
+          `linux-x86_64\ttrivy\t${srv.baseUrl}/assets/trivy.tar.gz`,
+          `linux-x86_64\tdua\t${srv.baseUrl}/assets/dua.tar.gz`,
           `linux-x86_64\thurl\t${srv.baseUrl}/assets/hurl.tar.gz`,
           `linux-x86_64\tgit-absorb\t${srv.baseUrl}/assets/git-absorb.tar.gz`,
           `linux-x86_64\txcp\t${srv.baseUrl}/assets/xcp.tar.gz`,
@@ -1527,10 +1521,11 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
       );
     },
     '/assets/biome-linux-x64-musl': (_req, res) => { res.writeHead(200); res.end(makeFakeExecutable('biome', '2.6.12')); },
-    '/assets/oxlint.tar.gz': (_req, res) => { res.writeHead(200); res.end(oxlintTar); },
     '/assets/dprint.zip': (_req, res) => { res.writeHead(200); res.end(dprintZip); },
     '/assets/rumdl.tar.gz': (_req, res) => { res.writeHead(200); res.end(rumdlTar); },
-    '/assets/lefthook_1.11.0_Linux_x86_64.gz': (_req, res) => { res.writeHead(200); res.end(lefthookGz); },
+    '/assets/hk.tar.gz': (_req, res) => { res.writeHead(200); res.end(hkTar); },
+    '/assets/trivy.tar.gz': (_req, res) => { res.writeHead(200); res.end(trivyTar); },
+    '/assets/dua.tar.gz': (_req, res) => { res.writeHead(200); res.end(duaTar); },
     '/assets/hurl.tar.gz': (_req, res) => { res.writeHead(200); res.end(hurlTar); },
     '/assets/git-absorb.tar.gz': (_req, res) => { res.writeHead(200); res.end(gitAbsorbTar); },
     '/assets/xcp.tar.gz': (_req, res) => { res.writeHead(200); res.end(xcpTar); },
@@ -1546,7 +1541,7 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
 
   try {
     const res = await runInstall(
-      ['--only', 'biome,oxlint,dprint,rumdl,lefthook,hurl,git-absorb,xcp,jnv,actionlint,zizmor,osv-scanner,typos,scc,resvg,oxipng'],
+      ['--only', 'biome,dprint,rumdl,hk,trivy,dua,hurl,git-absorb,xcp,jnv,actionlint,zizmor,osv-scanner,typos,scc,resvg,oxipng'],
       {
         HOME: tmpHome,
         BIN_DIR: binDir,
@@ -1558,10 +1553,11 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
     assert.equal(res.exitCode, 0, res.stderr);
     for (const [cmd, ver] of [
       ['biome', '2.6.12'],
-      ['oxlint', '1.10.0'],
       ['dprint', '0.50.0'],
       ['rumdl', '0.0.120'],
-      ['lefthook', '1.11.0'],
+      ['hk', '2.18.0'],
+      ['trivy', '0.77.0'],
+      ['dua', '3.2.0'],
       ['hurl', '8.1.0'],
       ['git-absorb', '0.9.0'],
       ['xcp', '0.24.0'],
@@ -1586,7 +1582,7 @@ test('x86_64 CI quality gate CLIs: biome, actionlint, zizmor, osv-scanner, typos
       LIB_DIR: libDir,
     });
     assert.equal(checkRes.exitCode, 0);
-    for (const cmd of ['biome', 'oxlint', 'dprint', 'rumdl', 'lefthook', 'hurl', 'git-absorb', 'xcp', 'jnv', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng']) {
+    for (const cmd of ['biome', 'dprint', 'rumdl', 'hk', 'trivy', 'dua', 'hurl', 'git-absorb', 'xcp', 'jnv', 'actionlint', 'zizmor', 'osv-scanner', 'typos', 'scc', 'resvg', 'oxipng']) {
       assert.match(checkRes.stdout, new RegExp(`OK\\t${cmd}\\s+`));
     }
   } finally {
