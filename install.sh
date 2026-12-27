@@ -289,6 +289,8 @@ resolve_bin_dir() {
   printf '%s\n' "$home_bin"
 }
 
+BIN_DIR_EXPLICIT=0
+[ -n "${BIN_DIR:-}" ] && BIN_DIR_EXPLICIT=1
 BIN_DIR="$(resolve_bin_dir)"
 BIN_PREFIX="$(dirname "$BIN_DIR")"
 LIB_DIR="${LIB_DIR:-${BIN_PREFIX}/lib/ai-kit}"
@@ -525,11 +527,30 @@ resolve_android_link_dir() {
   return 1
 }
 
+# On Linux containers (e.g., AI Studio / root), locate writable /usr/local/bin when BIN_DIR is off default PATH
+resolve_linux_link_dir() {
+  [ "$IS_ANDROID" -eq 0 ] || return 1
+  [ "$NO_LINK" -eq 0 ] || return 1
+  [ "${BIN_DIR_EXPLICIT:-0}" -eq 0 ] || return 1
+  is_on_orig_path "$BIN_DIR" && return 1
+  local cand="/usr/local/bin"
+  [ "$cand" != "$BIN_DIR" ] || return 1
+  if [ -d "$cand" ] && [ -w "$cand" ] && is_on_orig_path "$cand"; then
+    printf '%s\n' "$cand"
+    return 0
+  fi
+  return 1
+}
+
 LINK_BIN_DIR=""
 LINKED_COUNT=0
 link_into_prefix_bin() {
   LINKED_COUNT=0
-  LINK_BIN_DIR="$(resolve_android_link_dir || true)"
+  if [ "$IS_ANDROID" -eq 1 ]; then
+    LINK_BIN_DIR="$(resolve_android_link_dir || true)"
+  else
+    LINK_BIN_DIR="$(resolve_linux_link_dir || true)"
+  fi
   [ -n "$LINK_BIN_DIR" ] || return 0
   local src name target
   for src in "${BIN_DIR}"/*; do

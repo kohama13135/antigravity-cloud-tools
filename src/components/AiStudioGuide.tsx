@@ -7,9 +7,13 @@ import {
   AI_STUDIO_OPTIONAL_EXTRAS,
   AI_STUDIO_WEB_TOOLS,
   buildAiStudioAllInOneCommand,
+  buildAiStudioChatPrompt,
+  buildAiStudioQuickCommand,
   buildAiStudioSteps,
+  buildAiStudioSystemInstructions,
   getAiStudioDesiredTools,
   type AiStudioProfile,
+  type AiStudioQuickTier,
   type JobsPreset,
 } from '../lib/installCommands';
 import { copyTextToClipboard } from '../lib/clipboard';
@@ -40,8 +44,10 @@ const JOBS_OPTIONS: { id: JobsPreset; label: string }[] = [
 ];
 
 export function AiStudioGuide() {
+  const [quickTier, setQuickTier] = useState<AiStudioQuickTier>('ai-studio');
+  const [quickFormat, setQuickFormat] = useState<'prompt' | 'shell' | 'system'>('prompt');
   const [profile, setProfile] = useState<AiStudioProfile>('both');
-  const [useLocalScript, setUseLocalScript] = useState(true);
+  const [useLocalScript, setUseLocalScript] = useState(false);
   const [withSkill, setWithSkill] = useState(false);
   const [noRc, setNoRc] = useState(false);
   const [noNpm, setNoNpm] = useState(false);
@@ -49,6 +55,32 @@ export function AiStudioGuide() {
   const [jobs, setJobs] = useState<JobsPreset>('auto');
   const [ref, setRef] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const quickShellCmd = useMemo(
+    () =>
+      buildAiStudioQuickCommand({
+        tier: quickTier,
+        withSkill,
+        noRc,
+        noNpm,
+        ref,
+      }),
+    [quickTier, withSkill, noRc, noNpm, ref],
+  );
+
+  const quickDisplayed = useMemo(() => {
+    if (quickFormat === 'shell') return quickShellCmd;
+    if (quickFormat === 'system') {
+      return buildAiStudioSystemInstructions({
+        tier: quickTier,
+        withSkill,
+        noRc,
+        noNpm,
+        ref,
+      });
+    }
+    return buildAiStudioChatPrompt(quickShellCmd);
+  }, [quickFormat, quickShellCmd, quickTier, withSkill, noRc, noNpm, ref]);
 
   const desiredTools = useMemo(
     () => getAiStudioDesiredTools(profile, { noNpm }),
@@ -97,12 +129,95 @@ export function AiStudioGuide() {
     <div className="space-y-4 pt-1 border-t border-slate-100">
       <div className="pt-2 space-y-1">
         <p className="text-xs text-slate-600 leading-relaxed">
-          Google AI Studio のコンテナ（Web Node.js 22 / Android）はリポジトリ内の{' '}
+          Google AI Studio Build のコンテナ（Web Node.js 22 / Android）では{' '}
           <code className="font-mono text-slate-800">.devcontainer/</code> や{' '}
-          <code className="font-mono text-slate-800">Dockerfile</code> を自動適用しません。
-          あらかじめ欲しいツール群を定義し、既存コマンドをすべてスキップして
-          <span className="font-medium text-slate-900">不足分（差分）だけ</span>を{' '}
-          <code className="font-mono text-slate-800">--only</code> で導入します。
+          <code className="font-mono text-slate-800">export PATH</code> がコマンド間で引き継がれません。
+          <code className="font-mono text-slate-800">install.sh</code> を使うことで{' '}
+          <code className="font-mono text-slate-800">/home/appuser/.local/bin</code> や{' '}
+          <code className="font-mono text-slate-800">/usr/local/bin</code> に自動配置され、どのアプリ環境でも1回の貼り付けでそのまま利用できます。
+        </p>
+      </div>
+
+      {/* Quick Bootstrap Card (works in ANY AI Studio Build app) */}
+      <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-teal-300">
+              <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>最速ブートストラップ（任意の AI Studio アプリ向け・推奨）</span>
+            </span>
+            <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-800 rounded">
+              {[
+                { id: 'ai-studio' as const, label: 'Slim (14.5MB)' },
+                { id: 'core' as const, label: 'Core' },
+                { id: 'full' as const, label: 'Full' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setQuickTier(t.id)}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                    quickTier === t.id
+                      ? 'bg-slate-600 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-800 rounded">
+              {[
+                { id: 'prompt' as const, label: 'チャット貼付用' },
+                { id: 'shell' as const, label: 'シェル1行' },
+                { id: 'system' as const, label: 'System Instructions' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setQuickFormat(f.id)}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                    quickFormat === f.id
+                      ? 'bg-teal-700 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopy('ais-quick', quickDisplayed)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium text-white bg-teal-700 hover:bg-teal-600 transition-colors whitespace-nowrap shrink-0"
+            >
+              {copiedId === 'ais-quick' ? (
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {copiedId === 'ais-quick' ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </div>
+        <pre className="px-4 py-3.5 text-xs leading-relaxed font-mono whitespace-pre-wrap break-words select-all">
+          {quickDisplayed}
+        </pre>
+        <div className="px-4 py-2 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400">
+          {quickFormat === 'prompt'
+            ? 'AI Studio Build のチャット欄にそのまま貼り付けて送信できます。コマンド実行指示と CLI 活用ルールを含むため誤解釈されません。'
+            : quickFormat === 'system'
+              ? 'AI Studio Build の System Instructions 欄にそのまま保存できます（毎セッション冪等に導入・PATH 自動解決）。'
+              : '固定 SHA256 切れや export PATH 消失が起きない 1 行コマンドです。'}
+        </div>
+      </div>
+
+      {/* Diff Install Section Heading */}
+      <div className="pt-2 border-t border-slate-100">
+        <p className="text-xs font-semibold text-slate-800">
+          詳細：Web / Android 16+ 向け不足ツール差分インストール（--only）
         </p>
       </div>
 
@@ -143,7 +258,7 @@ export function AiStudioGuide() {
             onChange={(e) => setUseLocalScript(e.target.checked)}
             className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
           />
-          <span>同期済みリポジトリ内のスクリプトを使用（推奨）</span>
+          <span>同期済みリポジトリ内のスクリプトを使用（このリポジトリ内のみ）</span>
         </label>
         <label className="inline-flex items-center gap-2 cursor-pointer">
           <input

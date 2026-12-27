@@ -9,6 +9,8 @@ import {
 } from '../lib/toolCatalog';
 import {
   buildAgctBootstrapCommand,
+  buildAiStudioChatPrompt,
+  buildAiStudioQuickCommand,
   buildBundleDirectSteps,
   buildCompactBundleCommand,
   buildDockerRunCommand,
@@ -167,6 +169,7 @@ export function InstallBuilder({
   const [showFallbackSteps, setShowFallbackSteps] = useState(false);
   const [showStepBreakdown, setShowStepBreakdown] = useState(false);
   const [preferPinned, setPreferPinned] = useState(true);
+  const [aiStudioFormat, setAiStudioFormat] = useState<'prompt' | 'shell' | 'tar'>('prompt');
   const [selectedAuthMethod, setSelectedAuthMethod] = useState<'agctAuth' | 'ghWebLogin' | 'agctTokenFile'>('agctAuth');
   const [manifestRefreshTick, setManifestRefreshTick] = useState(0);
   const [manifestState, setManifestState] = useState<{
@@ -331,6 +334,22 @@ export function InstallBuilder({
 
   const showingPinned = preferPinned && Boolean(pinnedCommand);
   const displayedUniversalCommand = showingPinned && pinnedCommand ? pinnedCommand : universalCommand;
+  const aiStudioShellCommand = useMemo(
+    () =>
+      buildAiStudioQuickCommand({
+        tier: 'ai-studio',
+        verify,
+        withSkill,
+        noRc,
+        ref,
+      }),
+    [verify, withSkill, noRc, ref],
+  );
+  const aiStudioDisplayedText = useMemo(() => {
+    if (aiStudioFormat === 'tar') return displayedUniversalCommand;
+    if (aiStudioFormat === 'shell') return aiStudioShellCommand;
+    return buildAiStudioChatPrompt(aiStudioShellCommand);
+  }, [aiStudioFormat, aiStudioShellCommand, displayedUniversalCommand]);
   const authCommand = STANDALONE_GH_AUTH_COMMANDS[selectedAuthMethod];
   const dockerRunCommand = useMemo(() => buildDockerRunCommand({ mode }), [mode]);
   const devcontainerSnippet = useMemo(
@@ -834,7 +853,78 @@ export function InstallBuilder({
 
         {builderTab === 'ai-studio' ? null : platform === 'linux' && effectiveDeliveryMode === 'universal' ? (
           <div className="space-y-3">
-            {/* Card A: Auth-free policy-safe shortest 1-liner */}
+            {/* Card A: AI Studio-optimized card when mode === 'ai-studio', else policy-safe shortest 1-liner */}
+            {mode === 'ai-studio' ? (
+              <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
+                    <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {aiStudioFormat === 'prompt'
+                        ? '① Google AI Studio チャット貼付用（推奨・そのままペースト）'
+                        : aiStudioFormat === 'shell'
+                          ? `① Google AI Studio シェル1行（${aiStudioShellCommand.length}文字 · PATH自動維持）`
+                          : `① tar直接展開フォールバック（${displayedUniversalCommand.length}文字 · /usr/local/bin 自動リンク付き）`}
+                    </span>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-800 rounded">
+                      {[
+                        { id: 'prompt' as const, label: 'チャット貼付用' },
+                        { id: 'shell' as const, label: 'シェル1行' },
+                        { id: 'tar' as const, label: 'tar直接展開' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setAiStudioFormat(opt.id)}
+                          className={`px-2 py-0.5 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                            aiStudioFormat === opt.id
+                              ? 'bg-teal-700 text-white'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyStep('universal', aiStudioDisplayedText)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium text-white bg-teal-700 hover:bg-teal-600 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {copiedStep === 'universal' ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedStep === 'universal'
+                        ? 'Copied'
+                        : aiStudioFormat === 'prompt'
+                          ? 'Copy プロンプト'
+                          : 'Copy 導入1行'}
+                    </button>
+                  </div>
+                </div>
+                <pre className="px-4 py-3 text-xs leading-relaxed font-mono whitespace-pre-wrap break-all select-all">
+                  {aiStudioDisplayedText}
+                </pre>
+                <div className="px-4 py-2 bg-slate-950/60 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>
+                    {aiStudioFormat === 'tar'
+                      ? 'curl | bash が制限される環境向け。/usr/local/bin へ自動リンクするため AI Studio の次回コマンドでも PATH が消えません。'
+                      : 'install.sh --ai-studio が /home/appuser/.local/bin や /usr/local/bin へ自動配置するため、毎回の export PATH や固定SHA256切れを防ぎます。'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setBuilderTab('ai-studio')}
+                    className="text-teal-300 hover:text-teal-200 font-medium whitespace-nowrap shrink-0"
+                  >
+                    Google AI Studio 専用ガイド（Web/Android差分・System Instructions） →
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div className="rounded-lg bg-slate-900 text-slate-100 overflow-hidden ring-1 ring-teal-500/40">
               <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 text-xs">
                 <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
@@ -891,6 +981,7 @@ export function InstallBuilder({
                   : '展開先: ~/.local/agct（新旧自動判定）。認証・env -u・ヒアストリング（<<<）を含まないため厳格な実行ポリシーを通過しやすい構成です。'}
               </div>
             </div>
+            )}
 
             {/* Card B: Policy-safe atomic step breakdown toggle */}
             <div className="border border-slate-200 bg-white rounded-md overflow-hidden">

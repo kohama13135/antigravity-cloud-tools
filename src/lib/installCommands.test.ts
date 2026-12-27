@@ -202,3 +202,62 @@ test('buildAiStudioAllInOneCommand generates valid single-paste commands for loc
   assert.match(remoteCmd, /--check \| head -n 30/);
   assert.doesNotMatch(remoteCmd, /rm -rf/);
 });
+
+test('buildAiStudioQuickCommand, chat prompt, System Instructions, and ai-studio pinned fallback produce valid, PATH-persistent commands', async () => {
+  const {
+    buildAiStudioChatPrompt,
+    buildAiStudioQuickCommand,
+    buildAiStudioSystemInstructions,
+    buildPinnedBundleCommand,
+  } = await import('./installCommands');
+
+  const quick = buildAiStudioQuickCommand();
+  execFileSync('bash', ['-n', '-c', quick], { stdio: 'pipe' });
+  assert.equal(/[\r\n]/.test(quick), false);
+  assert.match(quick, /install\.sh \| bash -s -- --ai-studio --no-gh-login$/);
+  assert.doesNotMatch(quick, /slim\.tgz/);
+  assert.doesNotMatch(quick, /export PATH=/);
+
+  const coreQuick = buildAiStudioQuickCommand({ tier: 'core', withSkill: true, ref: 'v0.3.0' });
+  execFileSync('bash', ['-n', '-c', coreQuick], { stdio: 'pipe' });
+  assert.match(coreQuick, /\/v0\.3\.0\/install\.sh \| bash -s -- --core --fast --no-gh-login --with-skill --ref v0\.3\.0$/);
+
+  const chatPrompt = buildAiStudioChatPrompt(quick);
+  assert.match(chatPrompt, /Run this once to install token-efficient CLI tools/);
+  assert.ok(chatPrompt.includes(quick));
+
+  const sysInst = buildAiStudioSystemInstructions({ tier: 'ai-studio' });
+  assert.ok(sysInst.includes(quick));
+  assert.match(sysInst, /\/usr\/local\/bin/);
+
+  const pinnedAiStudio = buildPinnedBundleCommand(
+    {
+      platform: 'linux',
+      mode: 'ai-studio',
+      selectedTools: [],
+      ref: '',
+      withSkill: false,
+      fast: false,
+      verify: false,
+      noBundle: false,
+      noGhLogin: false,
+      noPkg: false,
+      noLink: false,
+      force: false,
+      noRc: false,
+      jobs: 'auto',
+      useCache: false,
+      downloadTarget: 'cache',
+    },
+    {
+      bundleFile: 'slim.tgz',
+      sha256: 'f'.repeat(64),
+      layout: 'short-home',
+    },
+  );
+  assert.ok(pinnedAiStudio);
+  execFileSync('bash', ['-n', '-c', pinnedAiStudio], { stdio: 'pipe' });
+  assert.match(pinnedAiStudio, / && /);
+  assert.match(pinnedAiStudio, /\/usr\/local\/bin/);
+});
+

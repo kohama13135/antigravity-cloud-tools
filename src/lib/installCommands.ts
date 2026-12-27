@@ -391,20 +391,24 @@ export function buildPinnedBundleCommand(
   if (pinned.layout === 'short-home' || pinned.layout === 'home') {
     const vars = isCwd
       ? `F=${filePath} T=~/.local/agct`
-      : `C=~/.cache/agct T=~/.local/agct F=$C/${file}`;
+      : `C=~/.cache/agct T=~/.local/agct F="$C/${file}"`;
     const mkdirTargets = isCwd ? '"$T"' : '"$C" "$T"';
-    const cleanup = opts.useCache ? '' : '&&rm -f "$F"';
-    const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
-    return `${vars};mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C "$T"${cleanup}&&export PATH="$T/.local/bin:$PATH"${ghPart}`;
+    const cleanup = opts.useCache ? '' : ' && rm -f "$F"';
+    const aiStudioLink =
+      opts.mode === 'ai-studio'
+        ? ' && ([ ! -w /usr/local/bin ] || for f in "$T/.local/bin/"*; do [ -x "$f" ] && { [ ! -e "/usr/local/bin/${f##*/}" ] || [ -L "/usr/local/bin/${f##*/}" ]; } && ln -sf "$f" "/usr/local/bin/${f##*/}"; done)'
+        : '';
+    const ghPart = includeGhAuth ? ` && ${GH_ENSURE_CMD}` : '';
+    return `${vars}; mkdir -p ${mkdirTargets} && curl -fsSL ${url} -o "$F" && printf '%s  %s\\n' ${sha} "$F" | sha256sum -c - && tar -xzf "$F" -C "$T"${cleanup}${aiStudioLink} && export PATH="$T/.local/bin:$PATH"${ghPart}`;
   }
 
   const mkdirTargets = isCwd ? '"$B"' : '~/.cache/agct "$B"';
   const skillMove = opts.withSkill
-    ? '&&([ ! -f "$M/SKILL.md" ]||(mkdir -p ~/.agents/skills/cloud-token-tools&&mv "$M/SKILL.md" ~/.agents/skills/cloud-token-tools/))'
+    ? ' && ([ ! -f "$M/SKILL.md" ] || (mkdir -p ~/.agents/skills/cloud-token-tools && mv "$M/SKILL.md" ~/.agents/skills/cloud-token-tools/))'
     : '';
-  const cleanup = opts.useCache ? '&&rm -rf "$M"' : '&&rm -rf "$M" "$F"';
-  const ghPart = includeGhAuth ? `&&${GH_ENSURE_CMD}` : '';
-  return `B=~/.local/bin F=${filePath} L=~/.local/lib/ai-kit M=$B/.bundle-meta;mkdir -p ${mkdirTargets}&&curl -fsSL ${url} -o "$F"&&printf '%s  %s\\n' ${sha} "$F"|sha256sum -c -&&tar -xzf "$F" -C "$B"&&([ ! -d "$M/ai_kit" ]||(mkdir -p "$L"&&rm -rf "$L/ai_kit"&&mv "$M/ai_kit" "$L/"))${skillMove}${cleanup}&&export PATH="$B:$PATH"${ghPart}`;
+  const cleanup = opts.useCache ? ' && rm -rf "$M"' : ' && rm -rf "$M" "$F"';
+  const ghPart = includeGhAuth ? ` && ${GH_ENSURE_CMD}` : '';
+  return `B=~/.local/bin F=${filePath} L=~/.local/lib/ai-kit M="$B/.bundle-meta"; mkdir -p ${mkdirTargets} && curl -fsSL ${url} -o "$F" && printf '%s  %s\\n' ${sha} "$F" | sha256sum -c - && tar -xzf "$F" -C "$B" && ([ ! -d "$M/ai_kit" ] || (mkdir -p "$L" && rm -rf "$L/ai_kit" && mv "$M/ai_kit" "$L/"))${skillMove}${cleanup} && export PATH="$B:$PATH"${ghPart}`;
 }
 
 export function buildPinnedBundleSteps(
@@ -731,3 +735,56 @@ export function buildAiStudioSteps(opts: AiStudioCommandOptions): InstallStep[] 
   ];
 }
 
+export type AiStudioQuickTier = 'ai-studio' | 'core' | 'full';
+
+export interface AiStudioQuickOptions {
+  tier?: AiStudioQuickTier;
+  verify?: boolean;
+  withSkill?: boolean;
+  noRc?: boolean;
+  noNpm?: boolean;
+  ref?: string;
+}
+
+export function buildAiStudioQuickCommand(opts: AiStudioQuickOptions = {}): string {
+  const tier: AiStudioQuickTier = opts.tier ?? 'ai-studio';
+  const cleanRef = sanitizeGitRef(opts.ref ?? '');
+  const urlRef = cleanRef || 'main';
+  const flags: string[] = [`--${tier}`];
+  if (tier === 'ai-studio') {
+    if (opts.verify) flags.push('--verify');
+  } else if (!opts.verify) {
+    flags.push('--fast');
+  }
+  flags.push('--no-gh-login');
+  if (opts.withSkill) flags.push('--with-skill');
+  if (opts.noRc) flags.push('--no-rc');
+  if (opts.noNpm && tier === 'full') flags.push('--no-npm');
+  if (cleanRef) flags.push(`--ref ${cleanRef}`);
+  return `curl -fsSL ${REPO_RAW_BASE}/${urlRef}/install.sh | bash -s -- ${flags.join(' ')}`;
+}
+
+export function buildAiStudioChatPrompt(command: string): string {
+  return [
+    'Run this once to install token-efficient CLI tools (idempotent; auto-linked on PATH), then verify with `rg --version`:',
+    command,
+    'From now on, prefer `rg`, `fd`, `eza`, `tokei`, `git-brief`, `code-outline`, `peek-data`, `fold-log`, and `rtk <cmd>` over dumping large files or verbose build logs.',
+  ].join('\n');
+}
+
+export function buildAiStudioSystemInstructions(opts: AiStudioQuickOptions = {}): string {
+  const cmd = buildAiStudioQuickCommand(opts);
+  return [
+    '## Token-Efficient CLI Workflow (`antigravity-cloud-tools`)',
+    '- **Bootstrap (idempotent)**: Run once per session:',
+    `  \`${cmd}\``,
+    '- **PATH**: Auto-resolved to a writable PATH directory (`/home/appuser/.local/bin` or `/usr/local/bin` when root); otherwise prefix commands with `export PATH="$HOME/.local/bin:$PATH"`.',
+    '- **Never dump large files (>150 lines) or raw build/test logs**:',
+    '  - Repo overview: `tokei`, `eza --tree -L 2 --git-ignore`, `git-brief`',
+    '  - Search: `fd <pattern>`, `rg -n "<pattern>" <dir>`',
+    '  - Code structure before reading: `code-outline <file>` -> read only the needed line range',
+    '  - Data / docs: `peek-data <json|jsonl|csv|db>`, `md-toc <md>`, `openapi-peek`, `docx-peek`, `pptx-peek`, `xlsx-peek`, `pdf-toc`',
+    '  - Build / test / noisy logs: wrap with `rtk <cmd>` (e.g. `rtk npm run build`, `rtk pytest`) or inspect via `fold-log <logfile>`',
+    '  - Semantic diff: `diff-struct <a> <b>`',
+  ].join('\n');
+}
