@@ -314,7 +314,7 @@ async function setupFrontend(): Promise<void> {
   const distDir = path.join(__dirname, 'dist');
   const distIndex = path.join(distDir, 'index.html');
 
-  if (fs.existsSync(distIndex) && process.env.NODE_ENV === 'production') {
+  if (fs.existsSync(distIndex) && process.env.NODE_ENV !== 'development') {
     app.use(express.static(distDir));
     app.use((_req: Request, res: Response) => {
       res.sendFile(distIndex);
