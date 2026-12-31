@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""skill-policy-lint: Static policy & approval-hygiene linter for Gemini / Agent SKILL.md files.
+
+Checks YAML frontmatter and fenced bash/sh code blocks (ignoring explanatory prose)
+to prevent sandbox POLICY_DECISION_DENY traps and approval-inflation regressions.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+FENCE_OPEN_RE = re.compile(r"^```(bash|sh|zsh)\s*$", re.IGNORECASE)
+FENCE_CLOSE_RE = re.compile(r"^```\s*$")
+
+PUSH_MAIN_RE = re.compile(
+    r"\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*(?:\s|:)(?:main|master)(?:\s|$|['\"])",
+)
+LOCAL_BIN_CHMOD_RE = re.compile(
+    r"\bchmod\s+\+x\b[^;&|\n]*(?:~|\$HOME|\$\{HOME\})/\.local/bin/",
+)
+INLINE_SQL_OR_RE = re.compile(
+    r"\bSELECT\b[^\n]*\bWHERE\b[^\n]*\bOR\b",
+    re.IGNORECASE,
+)
+SWALLOWED_PULL_RE = re.compile(
+    r"\bgit\b[^;&\n]*\bpull\b[^;&\n]*\|\|\s*true\b",
+)
+HEREDOC_START_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+
+
+@dataclass(frozen=True)
+class Finding:
+    file: str
+    line: int
+    rule: str
+    severity: str
+    message: str
+
+
+def _parse_frontmatter(lines: list[str], rel_path: str) -> list[Finding]:
+    findings: list[Finding] = []
+    if not lines or lines[0].strip() != "---":
+        return [Finding(rel_path, 1, "FRONTMATTER_MISSING", "error", "Missing YAML frontmatter opening '---'")]
+
+    end_idx = None
+    for idx in range(1, min(len(lines), 40)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return [Finding(rel_path, 1, "FRONTMATTER_UNCLOSED", "error", "Unclosed YAML frontmatter")]
+
+    fm_lines = lines[1:end_idx]
+    name_val: str | None = None
+    desc_val: str | None = None
+    for raw in fm_lines:
+        stripped = raw.strip()
+        if stripped.startswith("name:"):
+            name_val = stripped.split(":", 1)[1].strip().strip("'\"")
+        elif stripped.startswith("description:"):
+            desc_val = stripped.split(":", 1)[1].strip().strip("'\"")
+
+    if not name_val:
+        findings.append(Finding(rel_path, 2, "FRONTMATTER_NAME", "error", "Missing 'name' in frontmatter"))
+    elif len(name_val) > 64 or not NAME_RE.match(name_val):
+        findings.append(
+            Finding(
+                rel_path,
+                2,
+                "FRONTMATTER_NAME",
+                "error",
+                f"Invalid skill name '{name_val}' (must match ^[a-z0-9]+(-[a-z0-9]+)*$, <=64 chars)",
+            )
+        )
+
+    if desc_val is None or not desc_val:
+        findings.append(Finding(rel_path, 2, "FRONTMATTER_DESC", "error", "Missing 'description' in frontmatter"))
+    elif len(desc_val) > 1024:
+        findings.append(
+            Finding(
+                rel_path,
+                2,
+                "FRONTMATTER_DESC",
+                "error",
+                f"Description exceeds 1024 chars ({len(desc_val)})",
+            )
+        )
+    return findings
+
+
+def lint_skill_file(path: Path) -> list[Finding]:
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    rel = str(path)
+    findings: list[Finding] = []
+
+    if path.name == "SKILL.md":
+        findings.extend(_parse_frontmatter(lines, rel))
+
+    in_shell_block = False
+    heredoc_tag: str | None = None
+    heredoc_start_line = 0
+    heredoc_body_lines = 0
+
+    for lineno, line in enumerate(lines, start=1):
+        if not in_shell_block:
+            if FENCE_OPEN_RE.match(line.strip()):
+                in_shell_block = True
+                heredoc_tag = None
+            continue
+
+        if FENCE_CLOSE_RE.match(line.strip()):
+            in_shell_block = False
+            heredoc_tag = None
+            continue
+
+        if "policy-lint: allow" in line:
+            continue
+
+        if heredoc_tag is not None:
+            if line.strip() == heredoc_tag:
+                if heredoc_body_lines >= 4:
+                    findings.append(
+                        Finding(
+                            rel,
+                            heredoc_start_line,
+                            "NO_LARGE_HEREDOC",
+                            "error",
+                            f"Inline heredoc ({heredoc_body_lines} lines) in bash block; use write_to_file + file arg/redirect instead",
+                        )
+                    )
+                heredoc_tag = None
+            else:
+                heredoc_body_lines += 1
+            continue
+
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            continue
+
+        if PUSH_MAIN_RE.search(line):
+            findings.append(
+                Finding(
+                    rel,
+                    lineno,
+                    "NO_PUSH_MAIN",
+                    "error",
+                    "Never push directly to main/master (even --dry-run); use a topic branch + PR",
+                )
+            )
+        if LOCAL_BIN_CHMOD_RE.search(line):
+            findings.append(
+                Finding(
+                    rel,
+                    lineno,
+                    "NO_LOCAL_BIN_CHMOD",
+                    "error",
+                    "Avoid ad-hoc 'chmod +x ~/.local/bin/...' in skill bash blocks (triggers sandbox policy deny)",
+                )
+            )
+        if INLINE_SQL_OR_RE.search(line):
+            findings.append(
+                Finding(
+                    rel,
+                    lineno,
+                    "NO_INLINE_SQL_OR",
+                    "error",
+                    "Avoid raw inline 'SELECT ... WHERE ... OR ...' SQL in bash; write SQL to /tmp and pass via file",
+                )
+            )
+        if SWALLOWED_PULL_RE.search(line):
+            findings.append(
+                Finding(
+                    rel,
+                    lineno,
+                    "NO_SWALLOWED_PULL_ERROR",
+                    "error",
+                    "Avoid 'git pull ... || true'; guard main branch explicitly with 'if [ \"$(git branch --show-current)\" = \"main\" ]; then git pull --ff-only; fi'",
+                )
+            )
+
+        hm = HEREDOC_START_RE.search(line)
+        if hm:
+            heredoc_tag = hm.group(1)
+            heredoc_start_line = lineno
+            heredoc_body_lines = 0
+
+    return findings
+
+
+def collect_targets(paths: list[str]) -> list[Path]:
+    targets: list[Path] = []
+    for raw in paths:
+        p = Path(raw)
+        if p.is_file() and p.suffix.lower() == ".md":
+            targets.append(p)
+        elif p.is_dir():
+            targets.extend(sorted(p.rglob("SKILL.md")))
+    return targets
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="skill-policy-lint",
+        description="Static policy & approval-hygiene linter for SKILL.md files",
+    )
+    parser.add_argument("paths", nargs="+", help="SKILL.md files or directories to scan")
+    parser.add_argument("--json", action="store_true", help="Emit findings as JSON")
+    args = parser.parse_args(argv)
+
+    targets = collect_targets(args.paths)
+    if not targets:
+        print("skill-policy-lint: no SKILL.md targets found", file=sys.stderr)
+        return 2
+
+    all_findings: list[Finding] = []
+    for target in targets:
+        all_findings.extend(lint_skill_file(target))
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "checked_files": len(targets),
+                    "findings": [asdict(f) for f in all_findings],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        for f in all_findings:
+            print(f"{f.file}:{f.line}: [{f.rule}] {f.message}")
+        status = "PASS" if not all_findings else f"FAIL ({len(all_findings)} findings)"
+        print(f"skill-policy-lint: checked {len(targets)} file(s) -> {status}")
+
+    return 1 if all_findings else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
