@@ -138,3 +138,11 @@ lockfile = true
 "npm:eslint" = "latest"
 "npm:taze" = "latest"
 "npm:@serwist/cli" = "latest" # bin: serwist
+
+[tasks.verify-skills]
+description = "Run static skill-policy-lint and unit tests"
+run = "python3 bin/skill-policy-lint skills/ && python3 -m unittest -v tests/test_skill_policy_lint.py"
+
+[tasks.verify]
+description = "Unified single-command repository verification"
+run = "python3 bin/skill-policy-lint skills/ && python3 -m unittest -v tests/test_skill_policy_lint.py && ruff check bin/skill-policy-lint tests/test_skill_policy_lint.py"
